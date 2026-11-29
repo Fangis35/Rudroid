@@ -22,6 +22,7 @@ from providers.ltx23 import LTX23Provider, LTX23Error
 from providers.ltx25 import LTX25Provider, LTX25Error
 from providers.minimax import MiniMaxProvider, MiniMaxError
 from providers.qwen_image import QwenImageProvider, QwenImageError
+from providers.inferhold import InferholdProvider, InferholdError
 
 # -------------------------
 # ENVIRONMENT
@@ -85,6 +86,7 @@ ltx23 = LTX23Provider()
 ltx25 = LTX25Provider()
 minimax = MiniMaxProvider()
 qwenimage = QwenImageProvider()
+inferhold = InferholdProvider()
 
 # -------------------------
 # DISCORD BOT / WHITELIST
