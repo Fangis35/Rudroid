@@ -22,7 +22,7 @@ from providers.ltx23 import LTX23Provider, LTX23Error
 from providers.ltx25 import LTX25Provider, LTX25Error
 from providers.minimax import MiniMaxProvider, MiniMaxError
 from providers.qwen_image import QwenImageProvider, QwenImageError
-from providers.inferhold import InferholdProvider, InferholdError
+from inferhold import InferholdProvider, InferholdError
 
 # -------------------------
 # ENVIRONMENT
