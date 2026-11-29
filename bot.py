@@ -979,6 +979,37 @@ async def minimax_command(
     except Exception as e:
         await interaction.followup.send(f"Ошибка MiniMax: {str(e)[:1500]}")
 
+@bot.tree.command(name="gptimage", description="Генерация изображений через GPT Image 2.6 Flare")
+@app_commands.describe(prompt="Опиши изображение, которое нужно создать")
+async def gptimage(interaction: discord.Interaction, prompt: str):
+    await interaction.response.defer(thinking=True)
+
+    try:
+        image_bytes = await asyncio.to_thread(
+            inferhold.generate_image,
+            prompt
+        )
+
+        image_file = discord.File(
+            io.BytesIO(image_bytes),
+            filename="gpt_image_2_6_flare.png"
+        )
+
+        await interaction.followup.send(
+            content="Готово! GPT Image 2.6 Flare создал изображение.",
+            file=image_file
+        )
+
+    except InferholdError as e:
+        await interaction.followup.send(
+            f"Ошибка Inferhold: {e}"
+        )
+
+    except Exception as e:
+        await interaction.followup.send(
+            f"Неожиданная ошибка: {e}"
+        )
+
 
 # -------------------------
 # START
