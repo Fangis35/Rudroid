@@ -1,13 +1,16 @@
+
 import os
 import io
 import json
 import asyncio
 import discord
+import httpx
 
 from pathlib import Path
 from discord.ext import commands
 from discord import app_commands
 from dotenv import load_dotenv
+
 
 # -------------------------
 # PROVIDERS
@@ -22,7 +25,173 @@ from providers.ltx23 import LTX23Provider, LTX23Error
 from providers.ltx25 import LTX25Provider, LTX25Error
 from providers.minimax import MiniMaxProvider, MiniMaxError
 from providers.qwen_image import QwenImageProvider, QwenImageError
-from inferhold import InferholdProvider, InferholdError
+
+
+# -------------------------
+# OTARI PROVIDER
+# -------------------------
+class OtariError(Exception):
+    pass
+
+
+class OtariProvider:
+    BASE_URL = "https://eu.api.otari.ai/api/v1"
+    MODEL = "minimax/minimax-h3"
+
+    async def generate_video(
+        self,
+        prompt: str,
+        first_frame=None,
+        last_frame=None,
+        reference_images=None,
+        reference_audios=None,
+    ):
+        api_key = os.getenv("OTARI_API_KEY")
+
+        if not api_key:
+            raise OtariError("Не задан OTARI_API_KEY в ENV.")
+
+        if not prompt.strip():
+            raise OtariError("Промпт не может быть пустым.")
+
+        reference_images = reference_images or []
+        reference_audios = reference_audios or []
+
+        if len(reference_images) > 9:
+            raise OtariError("Максимум 9 изображений-референсов.")
+
+        if len(reference_audios) > 3:
+            raise OtariError("Максимум 3 аудио-референса.")
+
+        has_frames = bool(first_frame or last_frame)
+        has_references = bool(reference_images or reference_audios)
+
+        if has_frames and has_references:
+            raise OtariError(
+                "Нельзя совмещать первый/последний кадр "
+                "с обычными референсами."
+            )
+
+        if reference_audios and not reference_images:
+            raise OtariError(
+                "Для аудио-референсов требуется хотя бы "
+                "одно изображение."
+            )
+
+        payload = {
+            "model": self.MODEL,
+            "prompt": prompt.strip(),
+        }
+
+        if first_frame:
+            payload["first_frame"] = first_frame
+
+        if last_frame:
+            payload["last_frame"] = last_frame
+
+        if reference_images:
+            payload["reference_images"] = reference_images
+
+        if reference_audios:
+            payload["reference_audios"] = reference_audios
+
+        headers = {
+            "Otari-Key": api_key,
+        }
+
+        timeout = httpx.Timeout(
+            60.0,
+            connect=30.0,
+            read=60.0,
+            write=60.0,
+        )
+
+        try:
+            async with httpx.AsyncClient(
+                base_url=self.BASE_URL,
+                headers=headers,
+                timeout=timeout,
+            ) as client:
+
+                response = await client.post(
+                    "/videos",
+                    json=payload,
+                )
+
+                if response.is_error:
+                    raise OtariError(
+                        f"HTTP {response.status_code}: "
+                        f"{response.text[:1200]}"
+                    )
+
+                video = response.json()
+                video_id = video.get("id")
+
+                if not video_id:
+                    raise OtariError(
+                        f"Otari не вернул ID задачи: {video}"
+                    )
+
+                deadline = asyncio.get_running_loop().time() + 600
+
+                while video.get("status") in ("queued", "in_progress"):
+
+                    if asyncio.get_running_loop().time() >= deadline:
+                        raise OtariError(
+                            f"Превышено время ожидания. ID задачи: {video_id}"
+                        )
+
+                    await asyncio.sleep(5)
+
+                    response = await client.get(
+                        f"/videos/{video_id}"
+                    )
+
+                    if response.is_error:
+                        raise OtariError(
+                            f"Ошибка проверки задачи: HTTP "
+                            f"{response.status_code}: "
+                            f"{response.text[:1000]}"
+                        )
+
+                    video = response.json()
+
+                if video.get("status") == "failed":
+                    raise OtariError(
+                        f"Генерация не удалась: {video.get('error')}"
+                    )
+
+                if video.get("status") != "completed":
+                    raise OtariError(
+                        f"Неизвестный статус задачи: {video.get('status')}"
+                    )
+
+                response = await client.get(
+                    f"/videos/{video_id}/content"
+                )
+
+                if response.is_error:
+                    raise OtariError(
+                        f"Ошибка скачивания: HTTP {response.status_code}"
+                    )
+
+                if not response.content:
+                    raise OtariError("Otari вернул пустой видеофайл.")
+
+                return response.content
+
+        except httpx.TimeoutException:
+            raise OtariError("Превышено время ожидания Otari.")
+
+        except httpx.HTTPError as e:
+            raise OtariError(f"Ошибка соединения с Otari: {e}")
+
+        except OtariError:
+            raise
+
+        except Exception as e:
+            raise OtariError(f"Неизвестная ошибка Otari: {e}")
+
 
 # -------------------------
 # ENVIRONMENT
@@ -41,6 +210,7 @@ if not OWNER_ID_RAW or not OWNER_ID_RAW.isdigit():
 
 OWNER_ID = int(OWNER_ID_RAW)
 
+
 # -------------------------
 # ALLOWED SERVERS
 # -------------------------
@@ -51,12 +221,16 @@ def load_allowed_servers():
     try:
         if not ALLOWED_SERVERS_FILE.exists():
             return set()
+
         with open(ALLOWED_SERVERS_FILE, "r", encoding="utf-8") as f:
             data = json.load(f)
+
         if not isinstance(data, list):
             print("allowed_servers.json должен содержать JSON-массив")
             return set()
+
         return {str(item) for item in data if str(item).isdigit()}
+
     except Exception as e:
         print(f"Ошибка загрузки allowed_servers.json: {e}")
         return set()
@@ -65,13 +239,19 @@ def load_allowed_servers():
 def save_allowed_servers():
     try:
         with open(ALLOWED_SERVERS_FILE, "w", encoding="utf-8") as f:
-            json.dump(sorted(allowed_servers), f, ensure_ascii=False, indent=4)
+            json.dump(
+                sorted(allowed_servers),
+                f,
+                ensure_ascii=False,
+                indent=4
+            )
     except Exception as e:
         print(f"Ошибка сохранения allowed_servers.json: {e}")
         raise
 
 
 allowed_servers = load_allowed_servers()
+
 
 # -------------------------
 # PROVIDER INSTANCES
@@ -86,7 +266,8 @@ ltx23 = LTX23Provider()
 ltx25 = LTX25Provider()
 minimax = MiniMaxProvider()
 qwenimage = QwenImageProvider()
-inferhold = InferholdProvider()
+otari = OtariProvider()
+
 
 # -------------------------
 # DISCORD BOT / WHITELIST
@@ -103,20 +284,23 @@ class WhitelistTree(app_commands.CommandTree):
         if command_name in admin_commands:
             if interaction.user.id != OWNER_ID:
                 await interaction.response.send_message(
-                    "У тебя нет доступа к этой команде.", ephemeral=True
+                    "У тебя нет доступа к этой команде.",
+                    ephemeral=True
                 )
                 return False
             return True
 
         if interaction.guild is None:
             await interaction.response.send_message(
-                "Бот работает только на разрешённых серверах.", ephemeral=True
+                "Бот работает только на разрешённых серверах.",
+                ephemeral=True
             )
             return False
 
         if str(interaction.guild.id) not in allowed_servers:
             await interaction.response.send_message(
-                "Этот сервер не имеет доступа к Rudroid.", ephemeral=True
+                "Этот сервер не имеет доступа к Rudroid.",
+                ephemeral=True
             )
             return False
 
@@ -145,54 +329,72 @@ async def on_ready():
 # -------------------------
 # HELPERS
 # -------------------------
-async def send_long_text(interaction: discord.Interaction, text: str, prefix: str = ""):
+async def send_long_text(
+    interaction: discord.Interaction,
+    text: str,
+    prefix: str = ""
+):
     text = str(text or "").strip()
+
     if not text:
         await interaction.followup.send("Модель вернула пустой ответ.")
         return
 
     first = True
+
     for start in range(0, len(text), 1900):
         part = text[start:start + 1900]
+
         if first and prefix:
             part = prefix + part
+
         await interaction.followup.send(part)
         first = False
 
 
 def attachment_is_image(attachment: discord.Attachment, allowed=None) -> bool:
     content_type = attachment.content_type or ""
+
     if allowed is not None:
         return content_type in allowed
+
     return content_type.startswith("image/")
 
 
 # -------------------------
 # SERVER WHITELIST COMMANDS
 # -------------------------
-@bot.tree.command(name="allowserver", description="Разрешить серверу пользоваться Rudroid")
+@bot.tree.command(
+    name="allowserver",
+    description="Разрешить серверу пользоваться Rudroid"
+)
 @app_commands.describe(server_id="ID Discord-сервера")
 async def allowserver(interaction: discord.Interaction, server_id: str):
     server_id = server_id.strip()
+
     if not server_id.isdigit():
         await interaction.response.send_message(
-            "ID сервера должен состоять только из цифр.", ephemeral=True
+            "ID сервера должен состоять только из цифр.",
+            ephemeral=True
         )
         return
 
     if server_id in allowed_servers:
         await interaction.response.send_message(
-            "Этот сервер уже имеет доступ.", ephemeral=True
+            "Этот сервер уже имеет доступ.",
+            ephemeral=True
         )
         return
 
     allowed_servers.add(server_id)
+
     try:
         save_allowed_servers()
     except Exception:
         allowed_servers.discard(server_id)
         await interaction.response.send_message(
-            "Не удалось сохранить список серверов.", ephemeral=True
+            "Не удалось сохранить список серверов.",
+            ephemeral=True
         )
         return
 
@@ -201,29 +403,37 @@ async def allowserver(interaction: discord.Interaction, server_id: str):
     )
 
 
-@bot.tree.command(name="denyserver", description="Запретить серверу пользоваться Rudroid")
+@bot.tree.command(
+    name="denyserver",
+    description="Запретить серверу пользоваться Rudroid"
+)
 @app_commands.describe(server_id="ID Discord-сервера")
 async def denyserver(interaction: discord.Interaction, server_id: str):
     server_id = server_id.strip()
+
     if not server_id.isdigit():
         await interaction.response.send_message(
-            "ID сервера должен состоять только из цифр.", ephemeral=True
+            "ID сервера должен состоять только из цифр.",
+            ephemeral=True
         )
         return
 
     if server_id not in allowed_servers:
         await interaction.response.send_message(
-            "Этого сервера нет в списке разрешённых.", ephemeral=True
+            "Этого сервера нет в списке разрешённых.",
+            ephemeral=True
         )
         return
 
     allowed_servers.remove(server_id)
+
     try:
         save_allowed_servers()
     except Exception:
         allowed_servers.add(server_id)
         await interaction.response.send_message(
-            "Не удалось сохранить список серверов.", ephemeral=True
+            "Не удалось сохранить список серверов.",
+            ephemeral=True
         )
         return
 
@@ -232,24 +442,34 @@ async def denyserver(interaction: discord.Interaction, server_id: str):
     )
 
 
-@bot.tree.command(name="serverlist", description="Показать разрешённые серверы")
+@bot.tree.command(
+    name="serverlist",
+    description="Показать разрешённые серверы"
+)
 async def serverlist(interaction: discord.Interaction):
     if not allowed_servers:
         await interaction.response.send_message(
-            "Пока нет разрешённых серверов.", ephemeral=True
+            "Пока нет разрешённых серверов.",
+            ephemeral=True
         )
         return
 
     lines = []
+
     for server_id in sorted(allowed_servers):
         guild = bot.get_guild(int(server_id))
+
         if guild:
             lines.append(f"**{guild.name}** — `{server_id}`")
         else:
             lines.append(f"Неизвестный сервер — `{server_id}`")
 
     result = "Разрешённые серверы:\n\n" + "\n".join(lines)
-    await interaction.response.send_message(result[:1900], ephemeral=True)
+
+    await interaction.response.send_message(
+        result[:1900],
+        ephemeral=True
+    )
 
 
 # -------------------------
@@ -263,13 +483,17 @@ async def ping(interaction: discord.Interaction):
 
 @bot.tree.command(name="hello", description="Приветствие")
 async def hello(interaction: discord.Interaction):
-    await interaction.response.send_message(f"Привет, {interaction.user.mention}!")
+    await interaction.response.send_message(
+        f"Привет, {interaction.user.mention}!"
+    )
 
 
 @bot.tree.command(name="info", description="Информация о сервере")
 async def info(interaction: discord.Interaction):
     if interaction.guild is None:
-        await interaction.response.send_message("Команда доступна только на сервере.")
+        await interaction.response.send_message(
+            "Команда доступна только на сервере."
+        )
         return
 
     embed = discord.Embed(
@@ -277,7 +501,12 @@ async def info(interaction: discord.Interaction):
         description=interaction.guild.name,
         color=discord.Color.blue(),
     )
-    embed.add_field(name="Участников", value=interaction.guild.member_count or "Неизвестно")
+
+    embed.add_field(
+        name="Участников",
+        value=interaction.guild.member_count or "Неизвестно"
+    )
+
     await interaction.response.send_message(embed=embed)
 
 
@@ -287,14 +516,19 @@ async def avatar(interaction: discord.Interaction):
         title=f"Аватар {interaction.user.name}",
         color=discord.Color.blue(),
     )
+
     embed.set_image(url=interaction.user.display_avatar.url)
+
     await interaction.response.send_message(embed=embed)
 
 
 # -------------------------
 # ASK - DEEPSEEK
 # -------------------------
-@bot.tree.command(name="ask", description="Вопрос DeepSeek, фото или текстовый файл")
+@bot.tree.command(
+    name="ask",
+    description="Вопрос DeepSeek, фото или текстовый файл"
+)
 @app_commands.describe(
     prompt="Твой вопрос",
     photo="Необязательное изображение",
@@ -307,63 +541,109 @@ async def ask(
     file: discord.Attachment = None,
 ):
     await interaction.response.defer(thinking=True)
+
     try:
         if photo and file:
-            await interaction.followup.send("Отправляй либо фото, либо файл.", ephemeral=True)
+            await interaction.followup.send(
+                "Отправляй либо фото, либо файл.",
+                ephemeral=True
+            )
             return
 
         if photo:
             if photo.size > 8 * 1024 * 1024:
-                await interaction.followup.send("Фото слишком большое. Максимум 8 МБ.")
+                await interaction.followup.send(
+                    "Фото слишком большое. Максимум 8 МБ."
+                )
                 return
-            allowed = ("image/jpeg", "image/png", "image/webp", "image/gif")
+
+            allowed = (
+                "image/jpeg",
+                "image/png",
+                "image/webp",
+                "image/gif"
+            )
+
             if not attachment_is_image(photo, allowed):
-                await interaction.followup.send("Неподдерживаемый формат изображения.")
+                await interaction.followup.send(
+                    "Неподдерживаемый формат изображения."
+                )
                 return
+
             image_bytes = await photo.read()
+
             answer = await asyncio.to_thread(
-                deepseek.ask_image, prompt, image_bytes, photo.content_type
+                deepseek.ask_image,
+                prompt,
+                image_bytes,
+                photo.content_type
             )
 
         elif file:
             if file.size > 1024 * 1024:
-                await interaction.followup.send("Файл слишком большой. Максимум 1 МБ.")
+                await interaction.followup.send(
+                    "Файл слишком большой. Максимум 1 МБ."
+                )
                 return
+
             allowed_extensions = (".txt", ".md", ".py", ".json", ".csv")
             extension = Path(file.filename).suffix.lower()
+
             if extension not in allowed_extensions:
                 await interaction.followup.send(
                     "Поддерживаются TXT, MD, PY, JSON и CSV."
                 )
                 return
+
             file_bytes = await file.read()
+
             answer = await asyncio.to_thread(
-                deepseek.ask_file, prompt, file.filename, file_bytes
+                deepseek.ask_file,
+                prompt,
+                file.filename,
+                file_bytes
             )
+
         else:
-            answer = await asyncio.to_thread(deepseek.ask, prompt)
+            answer = await asyncio.to_thread(
+                deepseek.ask,
+                prompt
+            )
 
         await send_long_text(interaction, answer)
 
     except DeepSeekError as e:
-        await interaction.followup.send(f"Ошибка DeepSeek: {str(e)[:1500]}")
+        await interaction.followup.send(
+            f"Ошибка DeepSeek: {str(e)[:1500]}"
+        )
+
     except Exception as e:
-        await interaction.followup.send(f"Ошибка: {str(e)[:1500]}")
+        await interaction.followup.send(
+            f"Ошибка: {str(e)[:1500]}"
+        )
 
 
 # -------------------------
 # QWEN IMAGE 3 - SMERTAPI
 # -------------------------
-@bot.tree.command(name="qwenimage", description="Создать изображение через Qwen Image 3")
+@bot.tree.command(
+    name="qwenimage",
+    description="Создать изображение через Qwen Image 3"
+)
 @app_commands.describe(prompt="Описание изображения")
-async def qwenimage_command(interaction: discord.Interaction, prompt: str):
+async def qwenimage_command(
+    interaction: discord.Interaction,
+    prompt: str
+):
     if not prompt.strip():
         await interaction.response.send_message(
-            "Промпт не должен быть пустым.", ephemeral=True
+            "Промпт не должен быть пустым.",
+            ephemeral=True
         )
         return
 
     await interaction.response.defer(thinking=True)
+
     try:
         image_bytes = await qwenimage.generate(prompt)
 
@@ -374,6 +654,7 @@ async def qwenimage_command(interaction: discord.Interaction, prompt: str):
             io.BytesIO(image_bytes),
             filename="qwen_image_3.png",
         )
+
         await interaction.followup.send(
             content="Qwen Image 3 — изображение готово!",
             file=image_file,
@@ -383,20 +664,26 @@ async def qwenimage_command(interaction: discord.Interaction, prompt: str):
         await interaction.followup.send(
             f"Ошибка Qwen Image 3: {str(e)[:1700]}"
         )
+
     except discord.HTTPException as e:
         await interaction.followup.send(
             f"Не удалось отправить изображение в Discord: {str(e)[:1200]}"
         )
+
     except Exception as e:
         await interaction.followup.send(
             f"Ошибка Qwen Image 3: {str(e)[:1500]}"
-        )# -------------------------
+        )
+
+
+# -------------------------
 # VIDEO - FAL.AI SEEDANCE
 # -------------------------
 @bot.tree.command(name="video", description="Создать видео через Seedance")
 @app_commands.describe(prompt="Описание видео")
 async def video(interaction: discord.Interaction, prompt: str):
     await interaction.response.defer(thinking=True)
+
     try:
         video_url = await asyncio.to_thread(
             seedance.generate_video,
@@ -405,20 +692,33 @@ async def video(interaction: discord.Interaction, prompt: str):
             resolution="720p",
             aspect_ratio="16:9",
         )
-        await interaction.followup.send(f"Видео готово!\n{video_url}")
+
+        await interaction.followup.send(
+            f"Видео готово!\n{video_url}"
+        )
+
     except SeedanceError as e:
-        await interaction.followup.send(f"Ошибка Seedance: {str(e)[:1500]}")
+        await interaction.followup.send(
+            f"Ошибка Seedance: {str(e)[:1500]}"
+        )
+
     except Exception as e:
-        await interaction.followup.send(f"Ошибка: {str(e)[:1500]}")
+        await interaction.followup.send(
+            f"Ошибка: {str(e)[:1500]}"
+        )
 
 
 # -------------------------
 # VIDEOMINI - DDD AI
 # -------------------------
-@bot.tree.command(name="videomini", description="Создать видео через Seedance 2.0 Mini")
+@bot.tree.command(
+    name="videomini",
+    description="Создать видео через Seedance 2.0 Mini"
+)
 @app_commands.describe(prompt="Описание видео")
 async def videomini(interaction: discord.Interaction, prompt: str):
     await interaction.response.defer(thinking=True)
+
     try:
         video_url = await asyncio.to_thread(
             dddai.generate_video,
@@ -427,17 +727,29 @@ async def videomini(interaction: discord.Interaction, prompt: str):
             resolution="720p",
             aspect_ratio="16:9",
         )
-        await interaction.followup.send(f"Seedance 2.0 Mini готов!\n{video_url}")
+
+        await interaction.followup.send(
+            f"Seedance 2.0 Mini готов!\n{video_url}"
+        )
+
     except DDDAIError as e:
-        await interaction.followup.send(f"Ошибка DDD AI: {str(e)[:1500]}")
+        await interaction.followup.send(
+            f"Ошибка DDD AI: {str(e)[:1500]}"
+        )
+
     except Exception as e:
-        await interaction.followup.send(f"Ошибка: {str(e)[:1500]}")
+        await interaction.followup.send(
+            f"Ошибка: {str(e)[:1500]}"
+        )
 
 
 # -------------------------
 # GROK IMAGINE VIDEO
 # -------------------------
-@bot.tree.command(name="grokvideo", description="Создать видео через Grok Imagine")
+@bot.tree.command(
+    name="grokvideo",
+    description="Создать видео через Grok Imagine"
+)
 @app_commands.describe(
     prompt="Описание видео",
     duration="Длительность видео",
@@ -447,7 +759,10 @@ async def videomini(interaction: discord.Interaction, prompt: str):
     photo3="Третья фотография",
 )
 @app_commands.choices(
-    duration=[app_commands.Choice(name=f"{i} секунд", value=i) for i in range(1, 11)],
+    duration=[
+        app_commands.Choice(name=f"{i} секунд", value=i)
+        for i in range(1, 11)
+    ],
     aspect_ratio=[
         app_commands.Choice(name="Вертикальный 9:16", value="9:16"),
         app_commands.Choice(name="Горизонтальный 16:9", value="16:9"),
@@ -468,18 +783,23 @@ async def grokvideo(
     for photo_item in photos:
         if not attachment_is_image(photo_item, allowed):
             await interaction.response.send_message(
-                "Поддерживаются JPG, PNG и WEBP.", ephemeral=True
+                "Поддерживаются JPG, PNG и WEBP.",
+                ephemeral=True
             )
             return
+
         if photo_item.size > 8 * 1024 * 1024:
             await interaction.response.send_message(
-                "Максимальный размер фотографии — 8 МБ.", ephemeral=True
+                "Максимальный размер фотографии — 8 МБ.",
+                ephemeral=True
             )
             return
 
     await interaction.response.defer(thinking=True)
+
     try:
         image_urls = [photo_item.url for photo_item in photos]
+
         video_bytes = await asyncio.to_thread(
             grok.generate_video,
             prompt,
@@ -487,22 +807,38 @@ async def grokvideo(
             aspect_ratio.value,
             image_urls,
         )
+
         if not video_bytes:
             raise GrokError("Провайдер вернул пустой видеофайл.")
-        video_file = discord.File(io.BytesIO(video_bytes), filename="grok_imagine.mp4")
-        await interaction.followup.send(
-            content="Grok Imagine — видео готово!", file=video_file
+
+        video_file = discord.File(
+            io.BytesIO(video_bytes),
+            filename="grok_imagine.mp4"
         )
+
+        await interaction.followup.send(
+            content="Grok Imagine — видео готово!",
+            file=video_file
+        )
+
     except GrokError as e:
-        await interaction.followup.send(f"Ошибка Grok: {str(e)[:1500]}")
+        await interaction.followup.send(
+            f"Ошибка Grok: {str(e)[:1500]}"
+        )
+
     except Exception as e:
-        await interaction.followup.send(f"Ошибка: {str(e)[:1500]}")
+        await interaction.followup.send(
+            f"Ошибка: {str(e)[:1500]}"
+        )
 
 
 # -------------------------
 # SD25 - DEAPI SEEDANCE 2.5
 # -------------------------
-@bot.tree.command(name="sd25", description="Создать видео через Seedance 2.5")
+@bot.tree.command(
+    name="sd25",
+    description="Создать видео через Seedance 2.5"
+)
 @app_commands.describe(
     prompt="Описание видео",
     duration="Длительность видео",
@@ -533,6 +869,7 @@ async def sd25_command(
     photo: discord.Attachment = None,
 ):
     await interaction.response.defer(thinking=True)
+
     try:
         photo_bytes = None
         photo_filename = None
@@ -540,12 +877,19 @@ async def sd25_command(
 
         if photo:
             allowed = ("image/jpeg", "image/png", "image/webp")
+
             if not attachment_is_image(photo, allowed):
-                await interaction.followup.send("Поддерживаются JPG, PNG и WEBP.")
+                await interaction.followup.send(
+                    "Поддерживаются JPG, PNG и WEBP."
+                )
                 return
+
             if photo.size > 10 * 1024 * 1024:
-                await interaction.followup.send("Фотография слишком большая. Максимум 10 МБ.")
+                await interaction.followup.send(
+                    "Фотография слишком большая. Максимум 10 МБ."
+                )
                 return
+
             photo_bytes = await photo.read()
             photo_filename = photo.filename
             photo_content_type = photo.content_type
@@ -561,16 +905,29 @@ async def sd25_command(
             photo_filename,
             photo_content_type,
         )
+
         if not video_bytes:
             raise Seedance25Error("Провайдер вернул пустой видеофайл.")
-        video_file = discord.File(io.BytesIO(video_bytes), filename="seedance25.mp4")
-        await interaction.followup.send(
-            content="Seedance 2.5 — видео готово!", file=video_file
+
+        video_file = discord.File(
+            io.BytesIO(video_bytes),
+            filename="seedance25.mp4"
         )
+
+        await interaction.followup.send(
+            content="Seedance 2.5 — видео готово!",
+            file=video_file
+        )
+
     except Seedance25Error as e:
-        await interaction.followup.send(f"Ошибка Seedance 2.5: {str(e)[:1800]}")
+        await interaction.followup.send(
+            f"Ошибка Seedance 2.5: {str(e)[:1800]}"
+        )
+
     except Exception as e:
-        await interaction.followup.send(f"Ошибка: {str(e)[:1800]}")
+        await interaction.followup.send(
+            f"Ошибка: {str(e)[:1800]}"
+        )
 
 
 # -------------------------
@@ -587,31 +944,62 @@ async def assis(
     photo: discord.Attachment = None,
 ):
     await interaction.response.defer(thinking=True)
+
     try:
         if photo:
             if photo.size > 8 * 1024 * 1024:
-                await interaction.followup.send("Фото слишком большое. Максимум 8 МБ.")
+                await interaction.followup.send(
+                    "Фото слишком большое. Максимум 8 МБ."
+                )
                 return
-            allowed = ("image/jpeg", "image/png", "image/webp")
-            if not attachment_is_image(photo, allowed):
-                await interaction.followup.send("Поддерживаются JPG, PNG и WEBP.")
-                return
-            image_bytes = await photo.read()
-            answer = await asyncio.to_thread(
-                mimo.ask_image, prompt, image_bytes, photo.content_type
-            )
-        else:
-            answer = await asyncio.to_thread(mimo.ask, prompt)
 
-        await send_long_text(interaction, answer, prefix="Luffy Bot:\n")
+            allowed = ("image/jpeg", "image/png", "image/webp")
+
+            if not attachment_is_image(photo, allowed):
+                await interaction.followup.send(
+                    "Поддерживаются JPG, PNG и WEBP."
+                )
+                return
+
+            image_bytes = await photo.read()
+
+            answer = await asyncio.to_thread(
+                mimo.ask_image,
+                prompt,
+                image_bytes,
+                photo.content_type
+            )
+
+        else:
+            answer = await asyncio.to_thread(
+                mimo.ask,
+                prompt
+            )
+
+        await send_long_text(
+            interaction,
+            answer,
+            prefix="Luffy Bot:\n"
+        )
+
     except MiMoError as e:
-        await interaction.followup.send(f"Ошибка Luffy Bot: {str(e)[:1500]}")
+        await interaction.followup.send(
+            f"Ошибка Luffy Bot: {str(e)[:1500]}"
+        )
+
     except Exception as e:
-        await interaction.followup.send(f"Ошибка: {str(e)[:1500]}")
-        # -------------------------
+        await interaction.followup.send(
+            f"Ошибка: {str(e)[:1500]}"
+        )
+
+
+# -------------------------
 # LTX VIDEO - 2.3 / 2.5
 # -------------------------
-@bot.tree.command(name="ltxvid", description="Создать видео через LTX 2.3 или LTX 2.5")
+@bot.tree.command(
+    name="ltxvid",
+    description="Создать видео через LTX 2.3 или LTX 2.5"
+)
 @app_commands.choices(
     model=[
         app_commands.Choice(name="LTX 2.3", value="ltx23"),
@@ -651,14 +1039,28 @@ async def ltxvid(
         image_bytes = None
         filename = None
         content_type = None
+
         if photo:
             if photo.size > 10 * 1024 * 1024:
-                await interaction.followup.send("Изображение больше 10 МБ.")
+                await interaction.followup.send(
+                    "Изображение больше 10 МБ."
+                )
                 return
-            allowed = {"image/jpeg", "image/png", "image/webp", "image/gif", "image/bmp"}
+
+            allowed = {
+                "image/jpeg",
+                "image/png",
+                "image/webp",
+                "image/gif",
+                "image/bmp"
+            }
+
             if not attachment_is_image(photo, allowed):
-                await interaction.followup.send("Поддерживаются JPG, PNG, WEBP, GIF и BMP.")
+                await interaction.followup.send(
+                    "Поддерживаются JPG, PNG, WEBP, GIF и BMP."
+                )
                 return
+
             image_bytes = await photo.read()
             filename = photo.filename
             content_type = photo.content_type
@@ -666,58 +1068,103 @@ async def ltxvid(
         progress_message = await interaction.followup.send(
             embed=discord.Embed(
                 title=error_name,
-                description="Отправляем запрос на генерацию...\n\n⬜⬜⬜⬜⬜⬜⬜⬜",
+                description=(
+                    "Отправляем запрос на генерацию...\n\n"
+                    "⬜⬜⬜⬜⬜⬜⬜⬜"
+                ),
                 color=discord.Color.blurple(),
             ),
             wait=True,
         )
 
         request_id = await asyncio.to_thread(
-            provider.submit, prompt, frames.value, image_bytes, filename, content_type
+            provider.submit,
+            prompt,
+            frames.value,
+            image_bytes,
+            filename,
+            content_type
         )
+
         mode = "Изображение -> Видео" if photo else "Текст -> Видео"
         started = asyncio.get_running_loop().time()
         video_url = None
 
         while asyncio.get_running_loop().time() - started < 900:
             await asyncio.sleep(3)
-            status_data = await asyncio.to_thread(provider.get_status, request_id)
-            if not isinstance(status_data, dict):
-                raise RuntimeError(f"Неожиданный ответ статуса: {status_data}")
 
-            status = str(status_data.get("status", "processing")).lower()
+            status_data = await asyncio.to_thread(
+                provider.get_status,
+                request_id
+            )
+
+            if not isinstance(status_data, dict):
+                raise RuntimeError(
+                    f"Неожиданный ответ статуса: {status_data}"
+                )
+
+            status = str(
+                status_data.get("status", "processing")
+            ).lower()
+
             progress = status_data.get("progress")
 
             if status in ("error", "failed"):
-                raise RuntimeError(str(status_data.get("error", status_data))[:1200])
+                raise RuntimeError(
+                    str(status_data.get("error", status_data))[:1200]
+                )
 
             if status in ("done", "completed", "success", "succeeded"):
-                video_url = status_data.get("result_url") or status_data.get("video_url")
+                video_url = (
+                    status_data.get("result_url")
+                    or status_data.get("video_url")
+                )
+
                 if not video_url:
                     result = status_data.get("result", {})
+
                     if isinstance(result, dict):
-                        video_url = result.get("result_url") or result.get("video_url")
+                        video_url = (
+                            result.get("result_url")
+                            or result.get("video_url")
+                        )
+
                 if not video_url:
-                    raise RuntimeError(f"Ссылка на видео не найдена: {status_data}")
+                    raise RuntimeError(
+                        f"Ссылка на видео не найдена: {status_data}"
+                    )
+
                 break
 
             if status in ("pending", "queued"):
                 description = (
-                    "Ожидаем начала генерации...\n\n⬜⬜⬜⬜⬜⬜⬜⬜\n\n"
-                    f"Модель: {error_name}\nРежим: {mode}\nСтатус: `{status}`"
+                    "Ожидаем начала генерации...\n\n"
+                    "⬜⬜⬜⬜⬜⬜⬜⬜\n\n"
+                    f"Модель: {error_name}\n"
+                    f"Режим: {mode}\n"
+                    f"Статус: `{status}`"
                 )
+
             elif isinstance(progress, (int, float)):
                 percent = max(0, min(100, int(progress)))
                 filled = min(8, percent // 13)
                 bar = "■" * filled + "⬜" * (8 - filled)
+
                 description = (
-                    f"Видео готово на {percent}%\n\n{bar}\n\n"
-                    f"Модель: {error_name}\nРежим: {mode}\nСтатус: `{status}`"
+                    f"Видео готово на {percent}%\n\n"
+                    f"{bar}\n\n"
+                    f"Модель: {error_name}\n"
+                    f"Режим: {mode}\n"
+                    f"Статус: `{status}`"
                 )
+
             else:
                 description = (
-                    "Видео генерируется...\n\n⬜⬜⬜⬜⬜⬜⬜⬜\n\n"
-                    f"Модель: {error_name}\nРежим: {mode}\nСтатус: `{status}`"
+                    "Видео генерируется...\n\n"
+                    "⬜⬜⬜⬜⬜⬜⬜⬜\n\n"
+                    f"Модель: {error_name}\n"
+                    f"Режим: {mode}\n"
+                    f"Статус: `{status}`"
                 )
 
             await progress_message.edit(
@@ -729,7 +1176,9 @@ async def ltxvid(
             )
 
         if not video_url:
-            raise RuntimeError("Время ожидания истекло. Проверь задачу в DeAPI.")
+            raise RuntimeError(
+                "Время ожидания истекло. Проверь задачу в DeAPI."
+            )
 
         await progress_message.edit(
             embed=discord.Embed(
@@ -738,7 +1187,12 @@ async def ltxvid(
                 color=discord.Color.green(),
             )
         )
-        video_bytes = await asyncio.to_thread(provider.download, video_url)
+
+        video_bytes = await asyncio.to_thread(
+            provider.download,
+            video_url
+        )
+
         if not video_bytes:
             raise RuntimeError("Скачанное видео пустое.")
 
@@ -749,26 +1203,44 @@ async def ltxvid(
                 color=discord.Color.green(),
             )
         )
+
         try:
-            video_file = discord.File(io.BytesIO(video_bytes), filename=f"{model.value}.mp4")
-            await interaction.followup.send(content=f"{error_name}: видео готово!", file=video_file)
+            video_file = discord.File(
+                io.BytesIO(video_bytes),
+                filename=f"{model.value}.mp4"
+            )
+
+            await interaction.followup.send(
+                content=f"{error_name}: видео готово!",
+                file=video_file
+            )
+
         except discord.HTTPException as e:
             await interaction.followup.send(
                 f"Не удалось отправить видео в Discord. "
                 f"Размер файла: {len(video_bytes) / (1024 * 1024):.2f} МБ. "
-                f"Ошибка: {str(e)[:1000]}\n\nСсылка на видео: {video_url}"
+                f"Ошибка: {str(e)[:1000]}\n\n"
+                f"Ссылка на видео: {video_url}"
             )
 
     except error_class as e:
-        await interaction.followup.send(f"Ошибка {error_name}: {str(e)[:1500]}")
+        await interaction.followup.send(
+            f"Ошибка {error_name}: {str(e)[:1500]}"
+        )
+
     except Exception as e:
-        await interaction.followup.send(f"Ошибка {error_name}: {str(e)[:1500]}")
+        await interaction.followup.send(
+            f"Ошибка {error_name}: {str(e)[:1500]}"
+        )
 
 
 # -------------------------
-# MINIMAX H3
+# MINIMAX - OLD PROVIDER
 # -------------------------
-@bot.tree.command(name="minimax", description="Создать видео через MiniMax H3")
+@bot.tree.command(
+    name="minimax",
+    description="Создать видео через прежнего MiniMax-провайдера"
+)
 @app_commands.choices(
     duration=[
         app_commands.Choice(name="3 секунды", value=72),
@@ -804,69 +1276,104 @@ async def minimax_command(
 ):
     if not prompt.strip():
         await interaction.response.send_message(
-            "Описание видео не может быть пустым.", ephemeral=True
+            "Описание видео не может быть пустым.",
+            ephemeral=True
         )
         return
 
-    photos = [item for item in (photo1, photo2, photo3) if item is not None]
-    audios = [item for item in (audio1, audio2, audio3) if item is not None]
+    photos = [
+        item for item in (photo1, photo2, photo3)
+        if item is not None
+    ]
+
+    audios = [
+        item for item in (audio1, audio2, audio3)
+        if item is not None
+    ]
+
     total_refs = len(photos) + (1 if video else 0) + len(audios)
 
     if total_refs > 3:
         await interaction.response.send_message(
-            "Максимум 3 референсных файла суммарно.", ephemeral=True
+            "Максимум 3 референсных файла суммарно.",
+            ephemeral=True
         )
         return
+
     if photo and total_refs:
         await interaction.response.send_message(
-            "Первый кадр photo нельзя совмещать с референсами. Используй photo1-photo3 вместо photo.",
-            ephemeral=True,
+            "Первый кадр photo нельзя совмещать с референсами. "
+            "Используй photo1-photo3 вместо photo.",
+            ephemeral=True
         )
         return
+
     if audios and not (photos or video):
         await interaction.response.send_message(
             "Для аудиореференсов нужно добавить хотя бы одно фото или видео.",
-            ephemeral=True,
+            ephemeral=True
         )
         return
-    if photo and not attachment_is_image(photo, ("image/jpeg", "image/png", "image/webp")):
+
+    if photo and not attachment_is_image(
+        photo,
+        ("image/jpeg", "image/png", "image/webp")
+    ):
         await interaction.response.send_message(
-            "Первый кадр должен быть JPG, PNG или WEBP.", ephemeral=True
+            "Первый кадр должен быть JPG, PNG или WEBP.",
+            ephemeral=True
         )
         return
+
     for item in photos:
         if not (item.content_type or "").startswith("image/"):
             await interaction.response.send_message(
-                "В поля photo1-photo3 можно добавлять только изображения.", ephemeral=True
-            )
-            return
-    if video and not (video.content_type or "").startswith("video/"):
-        await interaction.response.send_message(
-            "В поле video нужно добавить видеофайл.", ephemeral=True
-        )
-        return
-    for item in audios:
-        if not (item.content_type or "").startswith("audio/"):
-            await interaction.response.send_message(
-                "В поля audio1-audio3 можно добавлять только аудиофайлы.", ephemeral=True
+                "В поля photo1-photo3 можно добавлять только изображения.",
+                ephemeral=True
             )
             return
 
-    attachments = ([photo] if photo else []) + photos + ([video] if video else []) + audios
+    if video and not (video.content_type or "").startswith("video/"):
+        await interaction.response.send_message(
+            "В поле video нужно добавить видеофайл.",
+            ephemeral=True
+        )
+        return
+
+    for item in audios:
+        if not (item.content_type or "").startswith("audio/"):
+            await interaction.response.send_message(
+                "В поля audio1-audio3 можно добавлять только аудиофайлы.",
+                ephemeral=True
+            )
+            return
+
+    attachments = (
+        ([photo] if photo else [])
+        + photos
+        + ([video] if video else [])
+        + audios
+    )
+
     if any(item.size > 20 * 1024 * 1024 for item in attachments):
         await interaction.response.send_message(
-            "Размер каждого вложения не должен превышать 20 МБ.", ephemeral=True
+            "Размер каждого вложения не должен превышать 20 МБ.",
+            ephemeral=True
         )
         return
 
     await interaction.response.defer(thinking=True)
+
     video_bytes = None
+
     try:
         async def read_attachment(item):
             return {
                 "data": await item.read(),
                 "filename": item.filename,
-                "content_type": item.content_type or "application/octet-stream",
+                "content_type": (
+                    item.content_type or "application/octet-stream"
+                ),
             }
 
         first_frame = await read_attachment(photo) if photo else None
@@ -879,10 +1386,14 @@ async def minimax_command(
             else "Генерация с референсами" if total_refs
             else "Текст -> Видео"
         )
+
         progress_message = await interaction.followup.send(
             embed=discord.Embed(
                 title="MiniMax H3",
-                description="Отправляем запрос на генерацию...\n\n⬜⬜⬜⬜⬜⬜⬜⬜",
+                description=(
+                    "Отправляем запрос на генерацию...\n\n"
+                    "⬜⬜⬜⬜⬜⬜⬜⬜"
+                ),
                 color=discord.Color.blurple(),
             ),
             wait=True,
@@ -902,44 +1413,79 @@ async def minimax_command(
 
         started = asyncio.get_running_loop().time()
         video_url = None
+
         while asyncio.get_running_loop().time() - started < 900:
             await asyncio.sleep(5)
-            status_data = await asyncio.to_thread(minimax.get_status, request_id)
+
+            status_data = await asyncio.to_thread(
+                minimax.get_status,
+                request_id
+            )
+
             if not isinstance(status_data, dict):
-                raise MiniMaxError(f"Неожиданный ответ статуса: {status_data}")
-            status = str(status_data.get("status", "processing")).lower()
+                raise MiniMaxError(
+                    f"Неожиданный ответ статуса: {status_data}"
+                )
+
+            status = str(
+                status_data.get("status", "processing")
+            ).lower()
 
             if status in ("error", "failed"):
-                raise MiniMaxError(str(status_data.get("error", status_data))[:1200])
+                raise MiniMaxError(
+                    str(status_data.get("error", status_data))[:1200]
+                )
 
             if status in ("done", "completed", "success", "succeeded"):
-                video_url = status_data.get("result_url") or status_data.get("video_url")
+                video_url = (
+                    status_data.get("result_url")
+                    or status_data.get("video_url")
+                )
+
                 if not video_url:
                     result = status_data.get("result", {})
+
                     if isinstance(result, dict):
-                        video_url = result.get("result_url") or result.get("video_url")
+                        video_url = (
+                            result.get("result_url")
+                            or result.get("video_url")
+                        )
+
                 if not video_url:
-                    raise MiniMaxError(f"Ссылка на видео не найдена: {status_data}")
+                    raise MiniMaxError(
+                        f"Ссылка на видео не найдена: {status_data}"
+                    )
+
                 break
 
             progress = status_data.get("progress")
+
             if status in ("pending", "queued"):
                 description = (
-                    "Ожидаем начала генерации...\n\n⬜⬜⬜⬜⬜⬜⬜⬜\n\n"
-                    f"Режим: {mode}\nСтатус: `{status}`"
+                    "Ожидаем начала генерации...\n\n"
+                    "⬜⬜⬜⬜⬜⬜⬜⬜\n\n"
+                    f"Режим: {mode}\n"
+                    f"Статус: `{status}`"
                 )
+
             elif isinstance(progress, (int, float)):
                 percent = max(0, min(100, int(progress)))
                 filled = percent * 8 // 100
                 bar = "■" * filled + "⬜" * (8 - filled)
+
                 description = (
-                    f"Видео готово на {percent}%\n\n{bar}\n\n"
-                    f"Режим: {mode}\nСтатус: `{status}`"
+                    f"Видео готово на {percent}%\n\n"
+                    f"{bar}\n\n"
+                    f"Режим: {mode}\n"
+                    f"Статус: `{status}`"
                 )
+
             else:
                 description = (
-                    "Видео генерируется...\n\n⬜⬜⬜⬜⬜⬜⬜⬜\n\n"
-                    f"Режим: {mode}\nСтатус: `{status}`"
+                    "Видео генерируется...\n\n"
+                    "⬜⬜⬜⬜⬜⬜⬜⬜\n\n"
+                    f"Режим: {mode}\n"
+                    f"Статус: `{status}`"
                 )
 
             await progress_message.edit(
@@ -951,7 +1497,9 @@ async def minimax_command(
             )
 
         if not video_url:
-            raise MiniMaxError("Время ожидания истекло. Проверь задачу в DeAPI.")
+            raise MiniMaxError(
+                "Время ожидания истекло. Проверь задачу у провайдера."
+            )
 
         await progress_message.edit(
             embed=discord.Embed(
@@ -960,55 +1508,289 @@ async def minimax_command(
                 color=discord.Color.green(),
             )
         )
-        video_bytes = await asyncio.to_thread(minimax.download, video_url)
+
+        video_bytes = await asyncio.to_thread(
+            minimax.download,
+            video_url
+        )
+
         if not video_bytes:
             raise MiniMaxError("Скачанное видео пустое.")
 
-        video_file = discord.File(io.BytesIO(video_bytes), filename="minimax_h3.mp4")
-        await interaction.followup.send(content="MiniMax H3 — видео готово!", file=video_file)
+        video_file = discord.File(
+            io.BytesIO(video_bytes),
+            filename="minimax_h3.mp4"
+        )
+
+        await interaction.followup.send(
+            content="MiniMax H3 — видео готово!",
+            file=video_file
+        )
 
     except MiniMaxError as e:
-        await interaction.followup.send(f"Ошибка MiniMax: {str(e)[:1500]}")
+        await interaction.followup.send(
+            f"Ошибка MiniMax: {str(e)[:1500]}"
+        )
+
     except discord.HTTPException as e:
         size_text = ""
-        if video_bytes:
-            size_text = f"\nРазмер файла: {len(video_bytes) / (1024 * 1024):.2f} МБ"
-        await interaction.followup.send(
-            f"Ошибка отправки видео в Discord: {str(e)[:1000]}{size_text}"
-        )
-    except Exception as e:
-        await interaction.followup.send(f"Ошибка MiniMax: {str(e)[:1500]}")
 
-@bot.tree.command(name="gptimage", description="Генерация изображений через GPT Image 2.6 Flare")
-@app_commands.describe(prompt="Опиши изображение, которое нужно создать")
-async def gptimage(interaction: discord.Interaction, prompt: str):
+        if video_bytes:
+            size_text = (
+                f"\nРазмер файла: "
+                f"{len(video_bytes) / (1024 * 1024):.2f} МБ"
+            )
+
+        await interaction.followup.send(
+            f"Ошибка отправки видео в Discord: "
+            f"{str(e)[:1000]}{size_text}"
+        )
+
+    except Exception as e:
+        await interaction.followup.send(
+            f"Ошибка MiniMax: {str(e)[:1500]}"
+        )
+
+
+# -------------------------
+# OTARI MINIMAX H3
+# -------------------------
+async def run_otari_video(
+    interaction: discord.Interaction,
+    prompt: str,
+    first_frame: discord.Attachment = None,
+    last_frame: discord.Attachment = None,
+    images=None,
+    audios=None,
+):
+    images = images or []
+    audios = audios or []
+
+    frame_attachments = [
+        item for item in (first_frame, last_frame)
+        if item is not None
+    ]
+
+    all_images = frame_attachments + images
+    all_attachments = all_images + audios
+
+    for item in all_images:
+        if not (item.content_type or "").startswith("image/"):
+            await interaction.response.send_message(
+                f"{item.filename}: нужен файл изображения.",
+                ephemeral=True
+            )
+            return
+
+    for item in audios:
+        if not (item.content_type or "").startswith("audio/"):
+            await interaction.response.send_message(
+                f"{item.filename}: нужен аудиофайл.",
+                ephemeral=True
+            )
+            return
+
+    if len(images) > 9:
+        await interaction.response.send_message(
+            "Максимум 9 изображений-референсов.",
+            ephemeral=True
+        )
+        return
+
+    if len(audios) > 3:
+        await interaction.response.send_message(
+            "Максимум 3 аудио-референса.",
+            ephemeral=True
+        )
+        return
+
+    if (first_frame or last_frame) and (images or audios):
+        await interaction.response.send_message(
+            "Первый/последний кадр нельзя совмещать "
+            "с обычными референсами.",
+            ephemeral=True
+        )
+        return
+
+    if audios and not images:
+        await interaction.response.send_message(
+            "Для аудио-референсов добавь хотя бы одно изображение.",
+            ephemeral=True
+        )
+        return
+
+    if any(item.size > 20 * 1024 * 1024 for item in all_attachments):
+        await interaction.response.send_message(
+            "Размер каждого вложения не должен превышать 20 МБ.",
+            ephemeral=True
+        )
+        return
+
     await interaction.response.defer(thinking=True)
 
     try:
-        image_bytes = await asyncio.to_thread(
-            inferhold.generate_image,
-            prompt
+        image_urls = [item.url for item in images]
+        audio_urls = [item.url for item in audios]
+
+        video_bytes = await otari.generate_video(
+            prompt=prompt,
+            first_frame=first_frame.url if first_frame else None,
+            last_frame=last_frame.url if last_frame else None,
+            reference_images=image_urls,
+            reference_audios=audio_urls,
         )
 
-        image_file = discord.File(
-            io.BytesIO(image_bytes),
-            filename="gpt_image_2_6_flare.png"
+        if not video_bytes:
+            raise OtariError("Otari вернул пустое видео.")
+
+        video_file = discord.File(
+            io.BytesIO(video_bytes),
+            filename="otari_minimax_h3.mp4"
         )
 
         await interaction.followup.send(
-            content="Готово! GPT Image 2.6 Flare создал изображение.",
-            file=image_file
+            content="Otari MiniMax H3 — видео готово!",
+            file=video_file
         )
 
-    except InferholdError as e:
+    except OtariError as e:
         await interaction.followup.send(
-            f"Ошибка Inferhold: {e}"
+            f"Ошибка Otari: {str(e)[:1700]}"
+        )
+
+    except discord.HTTPException as e:
+        await interaction.followup.send(
+            f"Discord не смог отправить видео: {str(e)[:1200]}"
         )
 
     except Exception as e:
         await interaction.followup.send(
-            f"Неожиданная ошибка: {e}"
+            f"Ошибка MiniMax H3: {str(e)[:1500]}"
         )
+
+
+@bot.tree.command(
+    name="minimaxh3",
+    description="Создать видео через Otari MiniMax H3 с референсами"
+)
+@app_commands.describe(
+    prompt="Описание видео",
+    first_frame="Первый кадр",
+    last_frame="Последний кадр",
+    image1="Изображение-референс 1",
+    image2="Изображение-референс 2",
+    image3="Изображение-референс 3",
+    image4="Изображение-референс 4",
+    image5="Изображение-референс 5",
+    image6="Изображение-референс 6",
+    image7="Изображение-референс 7",
+    image8="Изображение-референс 8",
+    image9="Изображение-референс 9",
+    audio1="Аудио-референс 1",
+    audio2="Аудио-референс 2",
+    audio3="Аудио-референс 3",
+)
+async def minimaxh3(
+    interaction: discord.Interaction,
+    prompt: str,
+    first_frame: discord.Attachment = None,
+    last_frame: discord.Attachment = None,
+    image1: discord.Attachment = None,
+    image2: discord.Attachment = None,
+    image3: discord.Attachment = None,
+    image4: discord.Attachment = None,
+    image5: discord.Attachment = None,
+    image6: discord.Attachment = None,
+    image7: discord.Attachment = None,
+    image8: discord.Attachment = None,
+    image9: discord.Attachment = None,
+    audio1: discord.Attachment = None,
+    audio2: discord.Attachment = None,
+    audio3: discord.Attachment = None,
+):
+    images = [
+        item for item in (
+            image1, image2, image3, image4, image5,
+            image6, image7, image8, image9
+        )
+        if item is not None
+    ]
+
+    audios = [
+        item for item in (audio1, audio2, audio3)
+        if item is not None
+    ]
+
+    await run_otari_video(
+        interaction,
+        prompt,
+        first_frame=first_frame,
+        last_frame=last_frame,
+        images=images,
+        audios=audios,
+    )
+
+
+@bot.tree.command(
+    name="otarivideo",
+    description="Создать видео через Otari MiniMax H3"
+)
+@app_commands.describe(
+    prompt="Описание видео",
+    first_frame="Первый кадр",
+    last_frame="Последний кадр",
+    image1="Изображение-референс 1",
+    image2="Изображение-референс 2",
+    image3="Изображение-референс 3",
+    image4="Изображение-референс 4",
+    image5="Изображение-референс 5",
+    image6="Изображение-референс 6",
+    image7="Изображение-референс 7",
+    image8="Изображение-референс 8",
+    image9="Изображение-референс 9",
+    audio1="Аудио-референс 1",
+    audio2="Аудио-референс 2",
+    audio3="Аудио-референс 3",
+)
+async def otarivideo(
+    interaction: discord.Interaction,
+    prompt: str,
+    first_frame: discord.Attachment = None,
+    last_frame: discord.Attachment = None,
+    image1: discord.Attachment = None,
+    image2: discord.Attachment = None,
+    image3: discord.Attachment = None,
+    image4: discord.Attachment = None,
+    image5: discord.Attachment = None,
+    image6: discord.Attachment = None,
+    image7: discord.Attachment = None,
+    image8: discord.Attachment = None,
+    image9: discord.Attachment = None,
+    audio1: discord.Attachment = None,
+    audio2: discord.Attachment = None,
+    audio3: discord.Attachment = None,
+):
+    images = [
+        item for item in (
+            image1, image2, image3, image4, image5,
+            image6, image7, image8, image9
+        )
+        if item is not None
+    ]
+
+    audios = [
+        item for item in (audio1, audio2, audio3)
+        if item is not None
+    ]
+
+    await run_otari_video(
+        interaction,
+        prompt,
+        first_frame=first_frame,
+        last_frame=last_frame,
+        images=images,
+        audios=audios,
+    )
 
 
 # -------------------------
