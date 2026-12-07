@@ -45,6 +45,7 @@ class OtariProvider:
         last_frame=None,
         reference_images=None,
         reference_audios=None,
+        on_status=None,
     ):
         api_key = os.getenv("OTARI_API_KEY")
 
@@ -132,6 +133,9 @@ class OtariProvider:
                         f"Otari не вернул ID задачи: {video}"
                     )
 
+                if on_status:
+                    await on_status(video.get("status", "queued"), video.get("progress"))
+
                 deadline = asyncio.get_running_loop().time() + 600
 
                 while video.get("status") in ("queued", "in_progress"):
@@ -155,6 +159,8 @@ class OtariProvider:
                         )
 
                     video = response.json()
+                    if on_status:
+                        await on_status(video.get("status", "unknown"), video.get("progress"))
 
                 if video.get("status") == "failed":
                     raise OtariError(
@@ -1678,7 +1684,6 @@ async def run_otari_video(
 
         video_bytes = await otari.generate_video(
             prompt=prompt,
-            seconds=seconds,
             first_frame=first_frame.url if first_frame else None,
             last_frame=last_frame.url if last_frame else None,
             reference_images=image_urls,
@@ -1716,6 +1721,108 @@ async def run_otari_video(
             content=f"❌ Ошибка MiniMax H3: {str(e)[:1500]}"
         )
 
+
+
+# -------------------------
+# OTARI SLASH COMMANDS
+# -------------------------
+async def _otari_command_entry(
+    interaction: discord.Interaction,
+    prompt: str,
+    first_frame=None,
+    last_frame=None,
+    image1=None,
+    image2=None,
+    image3=None,
+    image4=None,
+    image5=None,
+    image6=None,
+    image7=None,
+    image8=None,
+    image9=None,
+    audio1=None,
+    audio2=None,
+    audio3=None,
+):
+    images = [
+        item for item in (
+            image1, image2, image3, image4, image5,
+            image6, image7, image8, image9
+        )
+        if item is not None
+    ]
+    audios = [
+        item for item in (audio1, audio2, audio3)
+        if item is not None
+    ]
+    await run_otari_video(
+        interaction=interaction,
+        prompt=prompt,
+        first_frame=first_frame,
+        last_frame=last_frame,
+        images=images,
+        audios=audios,
+    )
+
+
+@bot.tree.command(
+    name="otarivideo",
+    description="Создать видео через Otari MiniMax H3"
+)
+async def otarivideo(
+    interaction: discord.Interaction,
+    prompt: str,
+    first_frame: discord.Attachment = None,
+    last_frame: discord.Attachment = None,
+    image1: discord.Attachment = None,
+    image2: discord.Attachment = None,
+    image3: discord.Attachment = None,
+    image4: discord.Attachment = None,
+    image5: discord.Attachment = None,
+    image6: discord.Attachment = None,
+    image7: discord.Attachment = None,
+    image8: discord.Attachment = None,
+    image9: discord.Attachment = None,
+    audio1: discord.Attachment = None,
+    audio2: discord.Attachment = None,
+    audio3: discord.Attachment = None,
+):
+    await _otari_command_entry(
+        interaction, prompt, first_frame, last_frame,
+        image1, image2, image3, image4, image5,
+        image6, image7, image8, image9,
+        audio1, audio2, audio3
+    )
+
+
+@bot.tree.command(
+    name="minimaxh3",
+    description="Создать видео через MiniMax H3 (Otari)"
+)
+async def minimaxh3(
+    interaction: discord.Interaction,
+    prompt: str,
+    first_frame: discord.Attachment = None,
+    last_frame: discord.Attachment = None,
+    image1: discord.Attachment = None,
+    image2: discord.Attachment = None,
+    image3: discord.Attachment = None,
+    image4: discord.Attachment = None,
+    image5: discord.Attachment = None,
+    image6: discord.Attachment = None,
+    image7: discord.Attachment = None,
+    image8: discord.Attachment = None,
+    image9: discord.Attachment = None,
+    audio1: discord.Attachment = None,
+    audio2: discord.Attachment = None,
+    audio3: discord.Attachment = None,
+):
+    await _otari_command_entry(
+        interaction, prompt, first_frame, last_frame,
+        image1, image2, image3, image4, image5,
+        image6, image7, image8, image9,
+        audio1, audio2, audio3
+    )
 
 
 # -------------------------
