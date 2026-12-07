@@ -1890,6 +1890,68 @@ async def minimaxh3(
 
 
 # -------------------------
+# STOCKIMG STAGING DIAGNOSTIC
+# -------------------------
+@bot.tree.command(
+    name="stockimgcheck",
+    description="Проверить доступность адресов Stockimg staging"
+)
+async def stockimgcheck(interaction: discord.Interaction):
+    await interaction.response.defer(ephemeral=True, thinking=True)
+
+    candidates = [
+        "https://staging.stockimg.ai",
+        "https://api.staging.stockimg.ai",
+        "https://staging-api.stockimg.ai",
+        "https://api-staging.stockimg.ai",
+    ]
+    paths = ("/api-docs", "/openapi.json")
+    results = []
+
+    timeout = httpx.Timeout(8.0, connect=5.0)
+
+    try:
+        async with httpx.AsyncClient(
+            timeout=timeout,
+            follow_redirects=True,
+        ) as client:
+            for base_url in candidates:
+                host_results = []
+
+                for path in paths:
+                    url = base_url + path
+                    try:
+                        response = await client.get(url)
+                        host_results.append(
+                            f"{path}: HTTP {response.status_code}"
+                        )
+                    except httpx.TimeoutException:
+                        host_results.append(f"{path}: тайм-аут")
+                    except httpx.HTTPError as e:
+                        host_results.append(
+                            f"{path}: {type(e).__name__}"
+                        )
+
+                results.append(
+                    f"**{base_url}**\n" + "\n".join(host_results)
+                )
+
+        message = (
+            "**Проверка Stockimg staging завершена.**\n\n"
+            + "\n\n".join(results)
+            + "\n\nЭто только проверка доступности адресов и документации. "
+              "Она не запускает генерацию и не расходует баланс."
+        )
+        await interaction.followup.send(message[:1900], ephemeral=True)
+
+    except Exception as e:
+        await interaction.followup.send(
+            f"Ошибка проверки Stockimg: {type(e).__name__}: {str(e)[:500]}",
+            ephemeral=True,
+        )
+
+
+# -------------------------
 # START
 # -------------------------
 print("Запуск Rudroid...")
