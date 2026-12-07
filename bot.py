@@ -309,7 +309,6 @@ class WhitelistTree(app_commands.CommandTree):
 
 class MyBot(commands.Bot):
     async def setup_hook(self):
-    async def setup_hook(self):
     commands_list = self.tree.get_commands()
 
     print("КОМАНДЫ В ДЕРЕВЕ:")
