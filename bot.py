@@ -41,6 +41,8 @@ class OtariProvider:
     async def generate_video(
         self,
         prompt: str,
+        seconds: int = 5,
+        resolution: str = "768P",
         first_frame=None,
         last_frame=None,
         reference_images=None,
@@ -54,6 +56,12 @@ class OtariProvider:
 
         if not prompt.strip():
             raise OtariError("Промпт не может быть пустым.")
+
+        if not 4 <= seconds <= 15:
+            raise OtariError("MiniMax H3 поддерживает длительность от 4 до 15 секунд.")
+
+        if resolution not in ("768P", "2K"):
+            raise OtariError("Доступное качество: 768P или 2K.")
 
         reference_images = reference_images or []
         reference_audios = reference_audios or []
@@ -82,6 +90,8 @@ class OtariProvider:
         payload = {
             "model": self.MODEL,
             "prompt": prompt.strip(),
+            "seconds": seconds,
+            "resolution": resolution,
         }
 
         if first_frame:
@@ -1577,6 +1587,7 @@ async def run_otari_video(
     images=None,
     audios=None,
     seconds: int = 5,
+    resolution: str = "768P",
 ):
     images = images or []
     audios = audios or []
@@ -1668,6 +1679,7 @@ async def run_otari_video(
         message = (
             "🎬 **Otari MiniMax H3**\n"
             f"⏱️ Длительность: {seconds} сек.\n"
+            f"🖥️ Качество: {resolution}\n"
             f"🔄 {status_text}"
             f"{progress_text}"
         )
@@ -1684,6 +1696,8 @@ async def run_otari_video(
 
         video_bytes = await otari.generate_video(
             prompt=prompt,
+            seconds=seconds,
+            resolution=resolution,
             first_frame=first_frame.url if first_frame else None,
             last_frame=last_frame.url if last_frame else None,
             reference_images=image_urls,
@@ -1729,6 +1743,8 @@ async def run_otari_video(
 async def _otari_command_entry(
     interaction: discord.Interaction,
     prompt: str,
+    seconds: int,
+    resolution: str,
     first_frame=None,
     last_frame=None,
     image1=None,
@@ -1758,6 +1774,8 @@ async def _otari_command_entry(
     await run_otari_video(
         interaction=interaction,
         prompt=prompt,
+        seconds=seconds,
+        resolution=resolution,
         first_frame=first_frame,
         last_frame=last_frame,
         images=images,
@@ -1765,6 +1783,26 @@ async def _otari_command_entry(
     )
 
 
+@app_commands.choices(
+    seconds=[
+        app_commands.Choice(name="4 секунды", value=4),
+        app_commands.Choice(name="5 секунд", value=5),
+        app_commands.Choice(name="6 секунд", value=6),
+        app_commands.Choice(name="7 секунд", value=7),
+        app_commands.Choice(name="8 секунд", value=8),
+        app_commands.Choice(name="9 секунд", value=9),
+        app_commands.Choice(name="10 секунд", value=10),
+        app_commands.Choice(name="11 секунд", value=11),
+        app_commands.Choice(name="12 секунд", value=12),
+        app_commands.Choice(name="13 секунд", value=13),
+        app_commands.Choice(name="14 секунд", value=14),
+        app_commands.Choice(name="15 секунд", value=15),
+    ],
+    quality=[
+        app_commands.Choice(name="768P", value="768P"),
+        app_commands.Choice(name="2K", value="2K"),
+    ],
+)
 @bot.tree.command(
     name="otarivideo",
     description="Создать видео через Otari MiniMax H3"
@@ -1772,6 +1810,8 @@ async def _otari_command_entry(
 async def otarivideo(
     interaction: discord.Interaction,
     prompt: str,
+    seconds: app_commands.Choice[int],
+    quality: app_commands.Choice[str],
     first_frame: discord.Attachment = None,
     last_frame: discord.Attachment = None,
     image1: discord.Attachment = None,
@@ -1788,13 +1828,34 @@ async def otarivideo(
     audio3: discord.Attachment = None,
 ):
     await _otari_command_entry(
-        interaction, prompt, first_frame, last_frame,
+        interaction, prompt, seconds.value, quality.value,
+        first_frame, last_frame,
         image1, image2, image3, image4, image5,
         image6, image7, image8, image9,
         audio1, audio2, audio3
     )
 
 
+@app_commands.choices(
+    seconds=[
+        app_commands.Choice(name="4 секунды", value=4),
+        app_commands.Choice(name="5 секунд", value=5),
+        app_commands.Choice(name="6 секунд", value=6),
+        app_commands.Choice(name="7 секунд", value=7),
+        app_commands.Choice(name="8 секунд", value=8),
+        app_commands.Choice(name="9 секунд", value=9),
+        app_commands.Choice(name="10 секунд", value=10),
+        app_commands.Choice(name="11 секунд", value=11),
+        app_commands.Choice(name="12 секунд", value=12),
+        app_commands.Choice(name="13 секунд", value=13),
+        app_commands.Choice(name="14 секунд", value=14),
+        app_commands.Choice(name="15 секунд", value=15),
+    ],
+    quality=[
+        app_commands.Choice(name="768P", value="768P"),
+        app_commands.Choice(name="2K", value="2K"),
+    ],
+)
 @bot.tree.command(
     name="minimaxh3",
     description="Создать видео через MiniMax H3 (Otari)"
@@ -1802,6 +1863,8 @@ async def otarivideo(
 async def minimaxh3(
     interaction: discord.Interaction,
     prompt: str,
+    seconds: app_commands.Choice[int],
+    quality: app_commands.Choice[str],
     first_frame: discord.Attachment = None,
     last_frame: discord.Attachment = None,
     image1: discord.Attachment = None,
@@ -1818,7 +1881,8 @@ async def minimaxh3(
     audio3: discord.Attachment = None,
 ):
     await _otari_command_entry(
-        interaction, prompt, first_frame, last_frame,
+        interaction, prompt, seconds.value, quality.value,
+        first_frame, last_frame,
         image1, image2, image3, image4, image5,
         image6, image7, image8, image9,
         audio1, audio2, audio3
