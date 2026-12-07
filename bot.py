@@ -317,11 +317,11 @@ class MyBot(commands.Bot):
 
         synced = await self.tree.sync()
 
-        print("\\nКОМАНДЫ НА DISCORD:")
+        print("\nКОМАНДЫ НА DISCORD:")
         for command in synced:
             print(f"- /{command.name}")
 
-        print(f"\\nВсего синхронизировано: {len(synced)}")
+        print(f"\nВсего синхронизировано: {len(synced)}")
         print(f"Rudroid запущен: {self.user}")
         print(f"Разрешённых серверов: {len(allowed_servers)}")
 
