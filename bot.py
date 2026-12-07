@@ -309,21 +309,28 @@ class WhitelistTree(app_commands.CommandTree):
 
 class MyBot(commands.Bot):
     async def setup_hook(self):
-    commands_list = self.tree.get_commands()
+        commands_list = self.tree.get_commands()
 
-    print("КОМАНДЫ В ДЕРЕВЕ:")
-    for command in commands_list:
-        print(f"- /{command.name}")
+        print("КОМАНДЫ В ДЕРЕВЕ:")
+        for command in commands_list:
+            print(f"- /{command.name}")
 
-    synced = await self.tree.sync()
+        synced = await self.tree.sync()
 
-    print("\nКОМАНДЫ НА DISCORD:")
-    for command in synced:
-        print(f"- /{command.name}")
+        print("\\nКОМАНДЫ НА DISCORD:")
+        for command in synced:
+            print(f"- /{command.name}")
 
-    print(f"\nВсего синхронизировано: {len(synced)}")
-    print(f"Rudroid запущен: {bot.user}")
-    print(f"Разрешённых серверов: {len(allowed_servers)}")
+        print(f"\\nВсего синхронизировано: {len(synced)}")
+        print(f"Rudroid запущен: {self.user}")
+        print(f"Разрешённых серверов: {len(allowed_servers)}")
+
+
+bot = MyBot(
+    command_prefix="!",
+    intents=intents,
+    tree_cls=WhitelistTree
+)
 
 
 # -------------------------
