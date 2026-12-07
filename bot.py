@@ -1552,6 +1552,7 @@ async def minimax_command(
         )
 
 
+
 # -------------------------
 # OTARI MINIMAX H3
 # -------------------------
@@ -1562,6 +1563,7 @@ async def run_otari_video(
     last_frame: discord.Attachment = None,
     images=None,
     audios=None,
+    seconds: int = 5,
 ):
     images = images or []
     audios = audios or []
@@ -1628,16 +1630,53 @@ async def run_otari_video(
 
     await interaction.response.defer(thinking=True)
 
+    last_message = None
+
+    async def update_status(status, progress=None):
+        nonlocal last_message
+
+        status_names = {
+            "queued": "Запрос поставлен в очередь",
+            "in_progress": "Видео генерируется",
+            "completed": "Генерация завершена",
+            "failed": "Ошибка генерации",
+        }
+
+        status_text = status_names.get(
+            status,
+            f"Статус: {status}"
+        )
+
+        progress_text = ""
+
+        if isinstance(progress, (int, float)):
+            progress_text = f"\nПрогресс: {progress}%"
+
+        message = (
+            "🎬 **Otari MiniMax H3**\n"
+            f"⏱️ Длительность: {seconds} сек.\n"
+            f"🔄 {status_text}"
+            f"{progress_text}"
+        )
+
+        if message != last_message:
+            await interaction.edit_original_response(
+                content=message
+            )
+            last_message = message
+
     try:
         image_urls = [item.url for item in images]
         audio_urls = [item.url for item in audios]
 
         video_bytes = await otari.generate_video(
             prompt=prompt,
+            seconds=seconds,
             first_frame=first_frame.url if first_frame else None,
             last_frame=last_frame.url if last_frame else None,
             reference_images=image_urls,
             reference_audios=audio_urls,
+            on_status=update_status,
         )
 
         if not video_bytes:
@@ -1648,149 +1687,28 @@ async def run_otari_video(
             filename="otari_minimax_h3.mp4"
         )
 
-        await interaction.followup.send(
-            content="Otari MiniMax H3 — видео готово!",
-            file=video_file
+        await interaction.edit_original_response(
+            content="✅ **Otari MiniMax H3 — видео готово!**",
+            attachments=[],
         )
 
+        await interaction.followup.send(file=video_file)
+
     except OtariError as e:
-        await interaction.followup.send(
-            f"Ошибка Otari: {str(e)[:1700]}"
+        await interaction.edit_original_response(
+            content=f"❌ **Ошибка Otari:** {str(e)[:1500]}"
         )
 
     except discord.HTTPException as e:
         await interaction.followup.send(
-            f"Discord не смог отправить видео: {str(e)[:1200]}"
+            f"❌ Discord не смог отправить видео: {str(e)[:1200]}"
         )
 
     except Exception as e:
-        await interaction.followup.send(
-            f"Ошибка MiniMax H3: {str(e)[:1500]}"
+        await interaction.edit_original_response(
+            content=f"❌ Ошибка MiniMax H3: {str(e)[:1500]}"
         )
 
-
-@bot.tree.command(
-    name="minimaxh3",
-    description="Создать видео через Otari MiniMax H3 с референсами"
-)
-@app_commands.describe(
-    prompt="Описание видео",
-    first_frame="Первый кадр",
-    last_frame="Последний кадр",
-    image1="Изображение-референс 1",
-    image2="Изображение-референс 2",
-    image3="Изображение-референс 3",
-    image4="Изображение-референс 4",
-    image5="Изображение-референс 5",
-    image6="Изображение-референс 6",
-    image7="Изображение-референс 7",
-    image8="Изображение-референс 8",
-    image9="Изображение-референс 9",
-    audio1="Аудио-референс 1",
-    audio2="Аудио-референс 2",
-    audio3="Аудио-референс 3",
-)
-async def minimaxh3(
-    interaction: discord.Interaction,
-    prompt: str,
-    first_frame: discord.Attachment = None,
-    last_frame: discord.Attachment = None,
-    image1: discord.Attachment = None,
-    image2: discord.Attachment = None,
-    image3: discord.Attachment = None,
-    image4: discord.Attachment = None,
-    image5: discord.Attachment = None,
-    image6: discord.Attachment = None,
-    image7: discord.Attachment = None,
-    image8: discord.Attachment = None,
-    image9: discord.Attachment = None,
-    audio1: discord.Attachment = None,
-    audio2: discord.Attachment = None,
-    audio3: discord.Attachment = None,
-):
-    images = [
-        item for item in (
-            image1, image2, image3, image4, image5,
-            image6, image7, image8, image9
-        )
-        if item is not None
-    ]
-
-    audios = [
-        item for item in (audio1, audio2, audio3)
-        if item is not None
-    ]
-
-    await run_otari_video(
-        interaction,
-        prompt,
-        first_frame=first_frame,
-        last_frame=last_frame,
-        images=images,
-        audios=audios,
-    )
-
-
-@bot.tree.command(
-    name="otarivideo",
-    description="Создать видео через Otari MiniMax H3"
-)
-@app_commands.describe(
-    prompt="Описание видео",
-    first_frame="Первый кадр",
-    last_frame="Последний кадр",
-    image1="Изображение-референс 1",
-    image2="Изображение-референс 2",
-    image3="Изображение-референс 3",
-    image4="Изображение-референс 4",
-    image5="Изображение-референс 5",
-    image6="Изображение-референс 6",
-    image7="Изображение-референс 7",
-    image8="Изображение-референс 8",
-    image9="Изображение-референс 9",
-    audio1="Аудио-референс 1",
-    audio2="Аудио-референс 2",
-    audio3="Аудио-референс 3",
-)
-async def otarivideo(
-    interaction: discord.Interaction,
-    prompt: str,
-    first_frame: discord.Attachment = None,
-    last_frame: discord.Attachment = None,
-    image1: discord.Attachment = None,
-    image2: discord.Attachment = None,
-    image3: discord.Attachment = None,
-    image4: discord.Attachment = None,
-    image5: discord.Attachment = None,
-    image6: discord.Attachment = None,
-    image7: discord.Attachment = None,
-    image8: discord.Attachment = None,
-    image9: discord.Attachment = None,
-    audio1: discord.Attachment = None,
-    audio2: discord.Attachment = None,
-    audio3: discord.Attachment = None,
-):
-    images = [
-        item for item in (
-            image1, image2, image3, image4, image5,
-            image6, image7, image8, image9
-        )
-        if item is not None
-    ]
-
-    audios = [
-        item for item in (audio1, audio2, audio3)
-        if item is not None
-    ]
-
-    await run_otari_video(
-        interaction,
-        prompt,
-        first_frame=first_frame,
-        last_frame=last_frame,
-        images=images,
-        audios=audios,
-    )
 
 
 # -------------------------
