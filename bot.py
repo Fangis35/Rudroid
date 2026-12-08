@@ -3,6 +3,8 @@ import os
 import io
 import json
 import asyncio
+import subprocess
+import tempfile
 import discord
 import httpx
 
@@ -384,6 +386,108 @@ def attachment_is_image(attachment: discord.Attachment, allowed=None) -> bool:
     return content_type.startswith("image/")
 
 
+def apply_animated_watermark(video_bytes: bytes) -> bytes:
+    watermark_path = BASE_DIR / "assets" / "larp_ai_animated_green.mp4"
+
+    if not watermark_path.is_file():
+        raise RuntimeError(
+            f"Файл ватермарки не найден: {watermark_path}"
+        )
+
+    if not video_bytes:
+        raise RuntimeError("Получен пустой видеофайл.")
+
+    try:
+        from static_ffmpeg import run as static_ffmpeg_run
+
+        ffmpeg_path, _ = (
+            static_ffmpeg_run.get_or_fetch_platform_executables_else_raise()
+        )
+    except Exception as e:
+        raise RuntimeError(
+            f"Не удалось подготовить FFmpeg: {str(e)[:700]}"
+        ) from e
+
+    with tempfile.TemporaryDirectory(prefix="rudroid_watermark_") as temp_dir:
+        temp_path = Path(temp_dir)
+        input_path = temp_path / "input.mp4"
+        output_path = temp_path / "watermarked.mp4"
+
+        input_path.write_bytes(video_bytes)
+
+        filter_complex = (
+            "[1:v]chromakey=0x00FF00:0.20:0.10[wm0];"
+            "[wm0][0:v]scale2ref=w=main_w*0.18:h=-1[wm][base];"
+            "[base][wm]overlay=x=W-w-24:y=H-h-24:"
+            "shortest=1:format=auto[v]"
+        )
+
+        command = [
+            str(ffmpeg_path),
+            "-hide_banner",
+            "-loglevel", "error",
+            "-y",
+            "-i", str(input_path),
+            "-stream_loop", "-1",
+            "-i", str(watermark_path),
+            "-filter_complex", filter_complex,
+            "-map", "[v]",
+            "-map", "0:a?",
+            "-c:v", "libx264",
+            "-preset", "veryfast",
+            "-crf", "20",
+            "-pix_fmt", "yuv420p",
+            "-c:a", "aac",
+            "-b:a", "192k",
+            "-shortest",
+            "-movflags", "+faststart",
+            str(output_path),
+        ]
+
+        try:
+            subprocess.run(
+                command,
+                check=True,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                timeout=600,
+            )
+        except subprocess.TimeoutExpired as e:
+            raise RuntimeError(
+                "FFmpeg не успел наложить ватермарку за 10 минут."
+            ) from e
+        except subprocess.CalledProcessError as e:
+            error_text = (e.stderr or b"").decode(
+                "utf-8", errors="replace"
+            )
+            raise RuntimeError(
+                f"FFmpeg не смог наложить ватермарку: {error_text[-1800:]}"
+            ) from e
+
+        if not output_path.is_file() or output_path.stat().st_size == 0:
+            raise RuntimeError(
+                "FFmpeg завершился, но обработанное видео не создано."
+            )
+
+        return output_path.read_bytes()
+
+
+async def download_video_url(video_url: str) -> bytes:
+    timeout = httpx.Timeout(180.0, connect=30.0)
+
+    async with httpx.AsyncClient(
+        timeout=timeout,
+        follow_redirects=True,
+    ) as client:
+        response = await client.get(video_url)
+        response.raise_for_status()
+
+        if not response.content:
+            raise RuntimeError("Ссылка провайдера вернула пустое видео.")
+
+        return response.content
+
+
 # -------------------------
 # SERVER WHITELIST COMMANDS
 # -------------------------
@@ -716,8 +820,17 @@ async def video(interaction: discord.Interaction, prompt: str):
             aspect_ratio="16:9",
         )
 
+        video_bytes = await download_video_url(video_url)
+        video_bytes = await asyncio.to_thread(
+            apply_animated_watermark, video_bytes
+        )
+
         await interaction.followup.send(
-            f"Видео готово!\n{video_url}"
+            content="Видео готово! Ватермарка наложена.",
+            file=discord.File(
+                io.BytesIO(video_bytes),
+                filename="seedance.mp4"
+            )
         )
 
     except SeedanceError as e:
@@ -751,8 +864,17 @@ async def videomini(interaction: discord.Interaction, prompt: str):
             aspect_ratio="16:9",
         )
 
+        video_bytes = await download_video_url(video_url)
+        video_bytes = await asyncio.to_thread(
+            apply_animated_watermark, video_bytes
+        )
+
         await interaction.followup.send(
-            f"Seedance 2.0 Mini готов!\n{video_url}"
+            content="Seedance 2.0 Mini — видео готово! Ватермарка наложена.",
+            file=discord.File(
+                io.BytesIO(video_bytes),
+                filename="seedance_mini.mp4"
+            )
         )
 
     except DDDAIError as e:
@@ -833,6 +955,10 @@ async def grokvideo(
 
         if not video_bytes:
             raise GrokError("Провайдер вернул пустой видеофайл.")
+
+        video_bytes = await asyncio.to_thread(
+            apply_animated_watermark, video_bytes
+        )
 
         video_file = discord.File(
             io.BytesIO(video_bytes),
@@ -931,6 +1057,10 @@ async def sd25_command(
 
         if not video_bytes:
             raise Seedance25Error("Провайдер вернул пустой видеофайл.")
+
+        video_bytes = await asyncio.to_thread(
+            apply_animated_watermark, video_bytes
+        )
 
         video_file = discord.File(
             io.BytesIO(video_bytes),
@@ -1225,6 +1355,10 @@ async def ltxvid(
                 description="Генерация завершена! Отправляем видео...",
                 color=discord.Color.green(),
             )
+        )
+
+        video_bytes = await asyncio.to_thread(
+            apply_animated_watermark, video_bytes
         )
 
         try:
@@ -1540,6 +1674,10 @@ async def minimax_command(
         if not video_bytes:
             raise MiniMaxError("Скачанное видео пустое.")
 
+        video_bytes = await asyncio.to_thread(
+            apply_animated_watermark, video_bytes
+        )
+
         video_file = discord.File(
             io.BytesIO(video_bytes),
             filename="minimax_h3.mp4"
@@ -1707,6 +1845,10 @@ async def run_otari_video(
 
         if not video_bytes:
             raise OtariError("Otari вернул пустое видео.")
+
+        video_bytes = await asyncio.to_thread(
+            apply_animated_watermark, video_bytes
+        )
 
         video_file = discord.File(
             io.BytesIO(video_bytes),
