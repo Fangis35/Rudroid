@@ -45,8 +45,13 @@ async def apply_watermark(src: Path, dst: Path) -> None:
     w, h = stream["width"], stream["height"]
     if any(abs(int(d.get("rotation", 0))) % 180 == 90 for d in stream.get("side_data_list", [])):
         w, h = h, w  # видео с телефона с метаданными поворота
-    if abs(w / h - 9 / 16) > 0.03:
-        raise ValueError("Нужно вертикальное видео 9:16.")
+
+    # Поддерживаются вертикальные 9:16 и квадратные 1:1 видео.
+    ratio = w / h
+    is_vertical = abs(ratio - 9 / 16) <= 0.03
+    is_square = abs(ratio - 1.0) <= 0.03
+    if not (is_vertical or is_square):
+        raise ValueError("Поддерживаются только вертикальные 9:16 и квадратные 1:1 видео.")
     if float(info["format"].get("duration", 0)) > MAX_SECONDS:
         raise ValueError(f"Видео длиннее {MAX_SECONDS} секунд.")
 
@@ -70,8 +75,8 @@ async def apply_watermark(src: Path, dst: Path) -> None:
 
 
 def setup_watermark(tree: app_commands.CommandTree) -> None:
-    @tree.command(name="watermark", description="Наложить водянку larp ai на видео 9:16")
-    @app_commands.describe(video="Вертикальное видео")
+    @tree.command(name="watermark", description="Наложить водянку larp ai на видео 9:16 или 1:1")
+    @app_commands.describe(video="Вертикальное или квадратное видео")
     async def watermark(interaction: discord.Interaction, video: discord.Attachment):
         if not (video.content_type or "").startswith("video/") or video.size > MAX_INPUT:
             await interaction.response.send_message("Нужно видео до 25 МБ.", ephemeral=True)
