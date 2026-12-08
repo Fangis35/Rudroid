@@ -430,12 +430,15 @@ def apply_animated_watermark(video_bytes: bytes) -> bytes:
             "-i", str(input_path),
             "-stream_loop", "-1",
             "-i", str(watermark_path),
+            "-filter_complex_threads", "1",
+            "-filter_threads", "1",
             "-filter_complex", filter_complex,
             "-map", "[v]",
             "-map", "0:a?",
             "-c:v", "libx264",
-            "-preset", "veryfast",
-            "-crf", "20",
+            "-threads", "1",
+            "-preset", "ultrafast",
+            "-crf", "24",
             "-pix_fmt", "yuv420p",
             "-c:a", "aac",
             "-b:a", "192k",
@@ -460,8 +463,19 @@ def apply_animated_watermark(video_bytes: bytes) -> bytes:
             error_text = (e.stderr or b"").decode(
                 "utf-8", errors="replace"
             )
+            stdout_text = (e.stdout or b"").decode(
+                "utf-8", errors="replace"
+            )
+            details = error_text[-1200:] or stdout_text[-1200:]
+            if not details.strip():
+                details = (
+                    "FFmpeg завершился без диагностического сообщения. "
+                    f"Код завершения: {e.returncode}. "
+                    "Возможна нехватка оперативной памяти или принудительная "
+                    "остановка процесса хостингом."
+                )
             raise RuntimeError(
-                f"FFmpeg не смог наложить ватермарку: {error_text[-1800:]}"
+                f"FFmpeg не смог наложить ватермарку: {details}"
             ) from e
 
         if not output_path.is_file() or output_path.stat().st_size == 0:
