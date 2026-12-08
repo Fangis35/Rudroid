@@ -14,8 +14,8 @@ if not (shutil.which("ffmpeg") and shutil.which("ffprobe")):
 
 ASSETS = Path(__file__).parent / "assets"
 OVERLAYS = {
-    "square": ASSETS / "watermark_1x1.mp4",
-    "4:3": ASSETS / "watermark_4x3.mp4",
+    "square": ASSETS / "larp_ai_1x1_green.mp4",
+    "4:3": ASSETS / "larp_ai_animated_green.mp4",
 }
 MAX_INPUT = 25 * 1024 * 1024
 MAX_SECONDS = 120
@@ -55,10 +55,8 @@ async def apply_watermark(src: Path, dst: Path) -> None:
     ratio = w / h
     if abs(ratio - 1.0) <= 0.03:
         overlay_path = OVERLAYS["square"]
-        format_name = "квадратного 1:1"
     elif abs(ratio - 4 / 3) <= 0.04:
         overlay_path = OVERLAYS["4:3"]
-        format_name = "формата 4:3"
     else:
         raise ValueError(
             "Поддерживаются только квадратные видео 1:1 и видео 4:3."
@@ -70,13 +68,12 @@ async def apply_watermark(src: Path, dst: Path) -> None:
     if not overlay_path.is_file():
         raise RuntimeError(
             f"Не найден файл водяного знака: {overlay_path.relative_to(Path(__file__).parent)}. "
-            "Добавь оба MP4-файла в папку assets репозитория."
+            "Проверь, что оба MP4-файла загружены в папку assets."
         )
 
     out_w = min(w, 720) // 2 * 2
     out_h = round(out_w * h / w / 2) * 2
 
-    # Удаляем ярко-зелёный фон хромакеем, оставляя саму анимацию.
     graph = (
         f"[0:v]scale={out_w}:{out_h},setsar=1[base];"
         f"[1:v]scale={out_w}:{out_h}:flags=lanczos,"
