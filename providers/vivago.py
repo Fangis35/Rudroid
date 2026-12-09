@@ -297,7 +297,7 @@ class VivagoProvider:
         """Ищет ссылку на видео во всех вложенных полях ответа Vivago."""
         candidates = []
         seen = set()
-        url_pattern = re.compile(r"https?://[^\\s\\\"'<>]+", re.IGNORECASE)
+        url_pattern = re.compile(r"https?://\\S+", re.IGNORECASE)
         video_ext = (".mp4", ".mov", ".webm", ".m4v", ".mkv")
         image_ext = (".jpg", ".jpeg", ".png", ".webp", ".gif")
 
