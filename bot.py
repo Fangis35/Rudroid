@@ -369,12 +369,16 @@ bot = MyBot(
 async def send_long_text(
     interaction: discord.Interaction,
     text: str,
-    prefix: str = ""
+    prefix: str = "",
+    ephemeral: bool = False,
 ):
     text = str(text or "").strip()
 
     if not text:
-        await interaction.followup.send("Модель вернула пустой ответ.")
+        await interaction.followup.send(
+            "Модель вернула пустой ответ.",
+            ephemeral=ephemeral,
+        )
         return
 
     first = True
@@ -385,7 +389,7 @@ async def send_long_text(
         if first and prefix:
             part = prefix + part
 
-        await interaction.followup.send(part)
+        await interaction.followup.send(part, ephemeral=ephemeral)
         first = False
 
 
@@ -686,35 +690,26 @@ async def avatar(interaction: discord.Interaction):
 # -------------------------
 # ASK - DEEPSEEK
 # -------------------------
-@bot.tree.command(
-    name="ask",
-    description="Вопрос DeepSeek, фото или текстовый файл"
-)
-@app_commands.describe(
-    prompt="Твой вопрос",
-    photo="Необязательное изображение",
-    file="Необязательный текстовый файл",
-)
-async def ask(
+async def run_ask_request(
     interaction: discord.Interaction,
     prompt: str,
     photo: discord.Attachment = None,
     file: discord.Attachment = None,
+    ephemeral: bool = False,
 ):
-    await interaction.response.defer(thinking=True)
-
     try:
         if photo and file:
             await interaction.followup.send(
                 "Отправляй либо фото, либо файл.",
-                ephemeral=True
+                ephemeral=ephemeral,
             )
             return
 
         if photo:
             if photo.size > 8 * 1024 * 1024:
                 await interaction.followup.send(
-                    "Фото слишком большое. Максимум 8 МБ."
+                    "Фото слишком большое. Максимум 8 МБ.",
+                    ephemeral=ephemeral,
                 )
                 return
 
@@ -727,7 +722,8 @@ async def ask(
 
             if not attachment_is_image(photo, allowed):
                 await interaction.followup.send(
-                    "Неподдерживаемый формат изображения."
+                    "Неподдерживаемый формат изображения.",
+                    ephemeral=ephemeral,
                 )
                 return
 
@@ -743,7 +739,8 @@ async def ask(
         elif file:
             if file.size > 1024 * 1024:
                 await interaction.followup.send(
-                    "Файл слишком большой. Максимум 1 МБ."
+                    "Файл слишком большой. Максимум 1 МБ.",
+                    ephemeral=ephemeral,
                 )
                 return
 
@@ -752,7 +749,8 @@ async def ask(
 
             if extension not in allowed_extensions:
                 await interaction.followup.send(
-                    "Поддерживаются TXT, MD, PY, JSON и CSV."
+                    "Поддерживаются TXT, MD, PY, JSON и CSV.",
+                    ephemeral=ephemeral,
                 )
                 return
 
@@ -771,17 +769,124 @@ async def ask(
                 prompt
             )
 
-        await send_long_text(interaction, answer)
+        await send_long_text(
+            interaction,
+            answer,
+            ephemeral=ephemeral,
+        )
 
     except DeepSeekError as e:
         await interaction.followup.send(
-            f"Ошибка DeepSeek: {str(e)[:1500]}"
+            f"Ошибка DeepSeek: {str(e)[:1500]}",
+            ephemeral=ephemeral,
         )
 
     except Exception as e:
         await interaction.followup.send(
-            f"Ошибка: {str(e)[:1500]}"
+            f"Ошибка: {str(e)[:1500]}",
+            ephemeral=ephemeral,
         )
+
+
+class AskVisibilityView(discord.ui.View):
+    def __init__(
+        self,
+        owner_id: int,
+        prompt: str,
+        photo: discord.Attachment = None,
+        file: discord.Attachment = None,
+    ):
+        super().__init__(timeout=120)
+        self.owner_id = owner_id
+        self.prompt = prompt
+        self.photo = photo
+        self.file = file
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id != self.owner_id:
+            await interaction.response.send_message(
+                "Эти кнопки доступны только тому, кто вызвал /ask.",
+                ephemeral=True,
+            )
+            return False
+        return True
+
+    async def choose_visibility(
+        self,
+        interaction: discord.Interaction,
+        ephemeral: bool,
+    ):
+        for child in self.children:
+            child.disabled = True
+
+        await interaction.response.defer(
+            ephemeral=ephemeral,
+            thinking=True,
+        )
+
+        try:
+            await interaction.message.edit(view=self)
+        except discord.HTTPException:
+            pass
+
+        await run_ask_request(
+            interaction,
+            self.prompt,
+            self.photo,
+            self.file,
+            ephemeral=ephemeral,
+        )
+        self.stop()
+
+    @discord.ui.button(label="True", style=discord.ButtonStyle.success)
+    async def private_button(
+        self,
+        interaction: discord.Interaction,
+        button: discord.ui.Button,
+    ):
+        await self.choose_visibility(interaction, True)
+
+    @discord.ui.button(label="False", style=discord.ButtonStyle.secondary)
+    async def public_button(
+        self,
+        interaction: discord.Interaction,
+        button: discord.ui.Button,
+    ):
+        await self.choose_visibility(interaction, False)
+
+    async def on_timeout(self):
+        for child in self.children:
+            child.disabled = True
+
+
+@bot.tree.command(
+    name="ask",
+    description="Вопрос DeepSeek, фото или текстовый файл"
+)
+@app_commands.describe(
+    prompt="Твой вопрос",
+    photo="Необязательное изображение",
+    file="Необязательный текстовый файл",
+)
+async def ask(
+    interaction: discord.Interaction,
+    prompt: str,
+    photo: discord.Attachment = None,
+    file: discord.Attachment = None,
+):
+    view = AskVisibilityView(
+        owner_id=interaction.user.id,
+        prompt=prompt,
+        photo=photo,
+        file=file,
+    )
+
+    await interaction.response.send_message(
+        "Показывать ответ DeepSeek только тебе?\n"
+        "**True** — приватно, **False** — публично.",
+        view=view,
+        ephemeral=True,
+    )
 
 
 # -------------------------
