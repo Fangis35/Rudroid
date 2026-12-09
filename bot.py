@@ -2158,47 +2158,36 @@ async def seedance2(
 # -------------------------
 @bot.tree.command(
     name="vivagostatus",
-    description="Проверить статус задачи Vivago и скачать видео, если оно готово",
+    description="Проверить статус Vivago и получить полный ответ в TXT",
 )
 @app_commands.describe(task_id="ID задачи Vivago")
 async def vivagostatus(interaction: discord.Interaction, task_id: str):
     await interaction.response.defer(thinking=True)
 
+    record = None
+    diagnostic = {
+        "task_id": task_id,
+        "status_response": None,
+        "download_error": None,
+    }
+
     try:
         record = await vivago.get_task_status(task_id)
+        diagnostic["status_response"] = record
+
         status = str(record.get("status", "unknown"))
         sub_assets = record.get("sub_assets") or []
+        progress = record.get("progress")
 
         lines = [
             "**Vivago — статус задачи**",
             f"ID: `{task_id}`",
             f"Статус: **{status}**",
-            f"Поля ответа: `{', '.join(sorted(record.keys()))[:500]}`",
+            f"Количество sub_assets: **{len(sub_assets)}**",
         ]
 
-        progress = record.get("progress")
         if isinstance(progress, (int, float)):
             lines.append(f"Прогресс от Vivago: {progress}")
-
-        if sub_assets:
-            lines.append(f"Количество sub_assets: {len(sub_assets)}")
-            for index, asset in enumerate(sub_assets[:4], start=1):
-                if isinstance(asset, dict):
-                    asset_status = asset.get("status", "нет поля status")
-                    has_content_id = bool(
-                        asset.get("content_id")
-                        or asset.get("contentId")
-                        or asset.get("id")
-                    )
-                    lines.append(
-                        f"Подзадача {index}: status=`{asset_status}`, "
-                        f"ключи=`{', '.join(sorted(asset.keys()))[:250]}`, "
-                        f"ID файла найден: {'да' if has_content_id else 'нет'}"
-                    )
-                else:
-                    lines.append(f"Подзадача {index}: тип `{type(asset).__name__}`")
-        else:
-            lines.append("Vivago не вернул sub_assets.")
 
         ready = [
             item for item in sub_assets
@@ -2212,41 +2201,87 @@ async def vivagostatus(interaction: discord.Interaction, task_id: str):
                 if isinstance(item, dict) and item.get("content_id")
             ]
 
-        if ready:
-            lines.append("Видео найдено. Скачиваю…")
-            await interaction.followup.send("\n".join(lines)[:1800])
-            video_bytes = await vivago.download_completed_video(task_id)
-            video_file = discord.File(
-                io.BytesIO(video_bytes),
-                filename="vivago_seedance2.mp4",
-            )
-            await interaction.followup.send(
-                content="**Seedance 2.0 — готовое видео:**",
-                file=video_file,
-            )
-            return
-
         if status.lower() in ("3", "failed", "rejected", "moderated", "error"):
-            lines.append(f"Детали: {vivago._task_error_details(record)}")
+            lines.append(f"Детали ошибки: {vivago._task_error_details(record)}")
+
+        if ready:
+            lines.append("Файл найден в sub_assets. Проверяю скачивание…")
+            try:
+                video_bytes = await vivago.download_completed_video(task_id)
+                video_file = discord.File(
+                    io.BytesIO(video_bytes),
+                    filename="vivago_seedance2.mp4",
+                )
+                await interaction.followup.send(
+                    content="**Seedance 2.0 — готовое видео:**",
+                    file=video_file,
+                )
+                lines.append("Скачивание видео: успешно.")
+            except Exception as download_exc:
+                diagnostic["download_error"] = (
+                    f"{type(download_exc).__name__}: {download_exc}"
+                )
+                lines.append(
+                    "Скачивание видео не удалось. Полный ответ Vivago "
+                    "и текст ошибки приложены в TXT."
+                )
         else:
             lines.append(
-                "Пока не удалось определить файл. Отправь этот диагностический вывод, "
-                "чтобы настроить извлечение видео под фактический ответ Vivago."
+                "Подходящий готовый файл пока не определён. "
+                "Полный ответ Vivago приложен в TXT."
             )
 
-        await interaction.followup.send("\n".join(lines)[:1900])
+        diagnostic_text = json.dumps(
+            diagnostic,
+            ensure_ascii=False,
+            indent=2,
+            default=str,
+        )
+        diagnostic_file = discord.File(
+            io.BytesIO(diagnostic_text.encode("utf-8")),
+            filename=f"vivago_status_{task_id[:40]}.txt",
+        )
+
+        await interaction.followup.send(
+            content="\n".join(lines),
+            file=diagnostic_file,
+        )
 
     except VivagoError as e:
+        diagnostic["status_error"] = f"{type(e).__name__}: {e}"
+        diagnostic_text = json.dumps(
+            diagnostic,
+            ensure_ascii=False,
+            indent=2,
+            default=str,
+        )
+        diagnostic_file = discord.File(
+            io.BytesIO(diagnostic_text.encode("utf-8")),
+            filename=f"vivago_status_{task_id[:40]}.txt",
+        )
         await interaction.followup.send(
-            f"Ошибка проверки Vivago: {str(e)[:1500]}"
+            content=f"Ошибка проверки Vivago: {str(e)[:1200]}\nПолная диагностика приложена файлом.",
+            file=diagnostic_file,
         )
     except discord.HTTPException as e:
         await interaction.followup.send(
-            f"Discord не смог отправить видео: {str(e)[:1000]}"
+            f"Discord не смог отправить результат: {str(e)[:1000]}"
         )
     except Exception as e:
+        diagnostic["unexpected_error"] = f"{type(e).__name__}: {e}"
+        diagnostic_text = json.dumps(
+            diagnostic,
+            ensure_ascii=False,
+            indent=2,
+            default=str,
+        )
+        diagnostic_file = discord.File(
+            io.BytesIO(diagnostic_text.encode("utf-8")),
+            filename=f"vivago_status_{task_id[:40]}.txt",
+        )
         await interaction.followup.send(
-            f"Неожиданная ошибка: {type(e).__name__}: {str(e)[:1000]}"
+            content=f"Неожиданная ошибка: {type(e).__name__}: {str(e)[:900]}\nПолная диагностика приложена файлом.",
+            file=diagnostic_file,
         )
 
 
