@@ -60,6 +60,50 @@ class VivagoProvider:
             return data
         return {}
 
+    @staticmethod
+    def _task_error_details(record):
+        def describe(value):
+            if value is None:
+                return ""
+            if isinstance(value, str):
+                return value.strip()
+            if isinstance(value, (int, float, bool)):
+                return str(value)
+            if isinstance(value, dict):
+                parts = []
+                for key in ("message", "msg", "reason", "detail", "error", "description", "code", "error_code"):
+                    item = value.get(key)
+                    if item not in (None, "", [], {}):
+                        rendered = describe(item)
+                        if rendered:
+                            parts.append(f"{key}: {rendered}")
+                return "; ".join(parts) or str(value)
+            if isinstance(value, list):
+                return "; ".join(filter(None, (describe(item) for item in value)))
+            return str(value)
+
+        details = []
+        task_error = describe(record.get("error"))
+        if task_error:
+            details.append(f"Причина: {task_error}")
+
+        for index, asset in enumerate(record.get("sub_assets") or [], start=1):
+            if not isinstance(asset, dict):
+                continue
+            asset_error = describe(asset.get("error"))
+            error_code = describe(asset.get("error_code"))
+            if asset_error or error_code:
+                part = f"Подзадача {index}"
+                if error_code:
+                    part += f" (код {error_code})"
+                if asset_error:
+                    part += f": {asset_error}"
+                details.append(part)
+
+        if not details:
+            details.append("Vivago не передал описание причины в ответе status.")
+        return " | ".join(details)[:1200]
+
     async def _ensure_session(self):
         if self._session_ready:
             return
@@ -364,8 +408,9 @@ class VivagoProvider:
                 return file_response.content
 
             if status in ("3", "failed", "rejected", "moderated"):
+                details = self._task_error_details(record)
                 raise VivagoError(
-                    f"Vivago завершил задачу с ошибкой. Детали: {str(record)[:800]}"
+                    f"Vivago завершил задачу со статусом «{status}». {details}"
                 )
 
         raise VivagoError(f"Истекло ожидание Vivago (10 минут). ID задачи: {task_id}")
