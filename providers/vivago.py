@@ -41,9 +41,9 @@ class VivagoProvider:
             "max_duration": 15,
         },
         "seedance_2.5": {
-            "module": "video_diffusion_seedance",
+            "module": "video_diffusion_seedance_2_5",
             "version": "doubao-seedance-2-5-260628",
-            "max_resolution": {"480p", "720p", "1080p", "4k"},
+            "max_resolution": {"480p", "720p", "1080p"},
             "max_duration": 30,
         },
     }
