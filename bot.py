@@ -2011,10 +2011,32 @@ async def run_vivago_seedance(
         "seedance_2.5": "Seedance 2.5",
     }.get(model, "Seedance")
 
-    async def update_status(message):
+    async def update_status(message, progress=None):
         nonlocal last_diagnostic
         last_diagnostic = str(message or "")
-        await progress_message.edit(content=f"**{model_label}**\\n{last_diagnostic[:1700]}")
+
+        percent = None
+        if isinstance(progress, (int, float)):
+            percent = float(progress)
+            if 0 <= percent <= 1:
+                percent *= 100
+            percent = max(0, min(100, percent))
+
+        if percent is None:
+            bar = "░" * 20
+            progress_line = "Прогресс: ожидаем данные от сервиса"
+        else:
+            filled = int(round(percent / 5))
+            bar = "█" * filled + "░" * (20 - filled)
+            progress_line = f"Прогресс: **{percent:.0f}%**"
+
+        content = (
+            f"**{model_label}**\\n"
+            f"{progress_line}\\n"
+            f"`{bar}`\\n"
+            f"{last_diagnostic[:1400]}"
+        )
+        await progress_message.edit(content=content)
 
     try:
         video_bytes = await vivago.generate_video(
