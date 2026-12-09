@@ -245,7 +245,48 @@ class VivagoProvider:
         # API генерации принимает публичный адрес ассета, а не имя объекта
         # и не временный signed PUT URL. Vivago web bundle задаёт imagePrefix.
         if media_type == "image":
-            return self.IMAGE_PREFIX + filename
+            public_url = self.IMAGE_PREFIX + filename
+            try:
+                # Проверяем публичную доступность до запуска платной генерации.
+                verify_response = await client.get(
+                    public_url,
+                    follow_redirects=True,
+                    timeout=httpx.Timeout(45.0, connect=15.0, read=45.0),
+                )
+            except httpx.HTTPError as e:
+                raise VivagoError(
+                    "Изображение загружено, но не удалось проверить публичную ссылку "
+                    f"(ошибка соединения): {e}"
+                )
+
+            verify_status = verify_response.status_code
+            verify_type = verify_response.headers.get("content-type", "не указан")
+            verify_size = len(verify_response.content)
+
+            if verify_response.is_error:
+                raise VivagoError(
+                    "Изображение загружено, но публичная ссылка Vivago недоступна. "
+                    f"Проверка GET вернула HTTP {verify_status}; "
+                    f"Content-Type: {verify_type}; размер ответа: {verify_size} байт. "
+                    "Генерация не запускалась, кредиты не должны списываться."
+                )
+
+            if not verify_type.lower().startswith("image/"):
+                raise VivagoError(
+                    "Vivago вернул по адресу изображения не картинку. "
+                    f"HTTP {verify_status}; Content-Type: {verify_type}; "
+                    f"размер ответа: {verify_size} байт. "
+                    "Генерация остановлена до отправки запроса."
+                )
+
+            if verify_size == 0:
+                raise VivagoError(
+                    "Публичная ссылка Vivago ответила пустым файлом "
+                    f"(HTTP {verify_status}, Content-Type: {verify_type}). "
+                    "Генерация остановлена до отправки запроса."
+                )
+
+            return public_url
 
         return filename
 
