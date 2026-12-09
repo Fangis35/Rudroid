@@ -421,8 +421,17 @@ async def upload_video_to_catbox(video_bytes: bytes, filename: str) -> str:
             "https://catbox.moe/user/api.php",
             data={"reqtype": "fileupload"},
             files={"fileToUpload": (filename, video_bytes, "video/mp4")},
+            headers={
+                "User-Agent": "Mozilla/5.0 (compatible; Rudroid/1.0)",
+                "Accept": "*/*",
+                "Referer": "https://catbox.moe/",
+            },
         )
-        response.raise_for_status()
+        if response.is_error:
+            detail = response.text[:500].strip() or "(пустой ответ)"
+            raise RuntimeError(
+                f"Catbox HTTP {response.status_code}: {detail}"
+            )
         url = response.text.strip()
         if not url.startswith("https://files.catbox.moe/"):
             raise RuntimeError(f"Catbox вернул неожиданный ответ: {url[:300]}")
@@ -448,6 +457,7 @@ async def send_video_or_link(
     video_bytes: bytes,
     filename: str,
     content: str = "Видео готово!",
+    source_url: str = None,
 ) -> str:
     if not video_bytes:
         raise RuntimeError("Нельзя отправить пустой видеофайл.")
@@ -491,6 +501,16 @@ async def send_video_or_link(
         return "fal"
     except Exception as exc:
         errors.append(f"fal.ai: {type(exc).__name__}: {str(exc)[:350]}")
+
+    if isinstance(source_url, str) and source_url.startswith("https://"):
+        await interaction.followup.send(
+            content=(
+                f"{content}\nНе удалось загрузить файл на дополнительные хранилища. "
+                "Вот исходная ссылка на готовое видео:\n"
+                f"{source_url}"
+            ),
+        )
+        return "source_link"
 
     raise RuntimeError(
         "Discord не принял видео, Catbox и fal.ai также не смогли загрузить файл. "
@@ -2322,9 +2342,11 @@ async def media_status(interaction: discord.Interaction, task_id: str):
             lines.append("Файл найден в sub_assets. Проверяю скачивание…")
             try:
                 video_bytes = await vivago.download_completed_video(task_id)
+                source_url = vivago._direct_media_url(*ready)
                 delivery = await send_video_or_link(
                     interaction, video_bytes, "generated_video.mp4",
-                    "**Seedance 2.0 — готовое видео:**"
+                    "**Seedance — готовое видео:**",
+                    source_url=source_url,
                 )
                 lines.append(
                     "Видео получено и отправлено: "
