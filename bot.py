@@ -2142,6 +2142,74 @@ async def seedance2(
 
 
 # -------------------------
+# VIVAGO TASK STATUS
+# -------------------------
+@bot.tree.command(
+    name="vivagostatus",
+    description="Проверить статус задачи Vivago и скачать видео, если оно готово",
+)
+@app_commands.describe(task_id="ID задачи Vivago")
+async def vivagostatus(interaction: discord.Interaction, task_id: str):
+    await interaction.response.defer(thinking=True)
+
+    try:
+        record = await vivago.get_task_status(task_id)
+        status = str(record.get("status", "unknown"))
+        details = vivago._task_error_details(record)
+        sub_assets = record.get("sub_assets") or []
+        ready = [
+            item for item in sub_assets
+            if isinstance(item, dict)
+            and item.get("content_id")
+            and item.get("status") in (1, "1", "approved", "completed", "success")
+        ]
+
+        lines = [
+            "**Vivago — статус задачи**",
+            f"ID: `{task_id}`",
+            f"Статус: **{status}**",
+        ]
+
+        progress = record.get("progress")
+        if isinstance(progress, (int, float)):
+            lines.append(f"Прогресс: {progress}%")
+
+        if ready:
+            lines.append("Видео готово. Скачиваю файл…")
+            await interaction.followup.send("\n".join(lines))
+            video_bytes = await vivago.download_completed_video(task_id)
+            video_file = discord.File(
+                io.BytesIO(video_bytes),
+                filename="vivago_seedance2.mp4",
+            )
+            await interaction.followup.send(
+                content="**Seedance 2.0 — готовое видео:**",
+                file=video_file,
+            )
+            return
+
+        if status.lower() in ("3", "failed", "rejected", "moderated", "error"):
+            lines.append(f"Детали: {details}")
+        else:
+            lines.append("Готового видео пока нет. Можно проверить этот ID позже.")
+
+        await interaction.followup.send("\n".join(lines)[:1900])
+
+    except VivagoError as e:
+        await interaction.followup.send(
+            f"Ошибка проверки Vivago: {str(e)[:1500]}"
+        )
+    except discord.HTTPException as e:
+        await interaction.followup.send(
+            f"Discord не смог отправить видео: {str(e)[:1000]}"
+        )
+    except Exception as e:
+        await interaction.followup.send(
+            f"Неожиданная ошибка: {type(e).__name__}: {str(e)[:1000]}"
+        )
+
+
+# -------------------------
 # VIVAGO TEXT-TO-VIDEO (ОТДЕЛЬНАЯ КОМАНДА)
 # -------------------------
 @app_commands.choices(
