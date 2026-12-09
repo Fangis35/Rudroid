@@ -41,7 +41,7 @@ class VivagoProvider:
     }
 
     def __init__(self):
-        self.refresh_token = os.getenv("MEDIA_SERVICE_TOKEN", "").strip()
+        self.refresh_token = os.getenv("VIVAGO_REFRESH_TOKEN", "").strip()
         self.client = None
         self._session_ready = False
 
