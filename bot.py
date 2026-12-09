@@ -3,8 +3,6 @@ import os
 import io
 import json
 import asyncio
-import subprocess
-import tempfile
 import discord
 import httpx
 
@@ -386,125 +384,6 @@ def attachment_is_image(attachment: discord.Attachment, allowed=None) -> bool:
     return content_type.startswith("image/")
 
 
-def apply_animated_watermark(video_bytes: bytes) -> bytes:
-    watermark_path = BASE_DIR / "assets" / "larp_ai_animated_green.mp4"
-
-    if not watermark_path.is_file():
-        raise RuntimeError(f"Файл ватермарки не найден: {watermark_path}")
-    if not video_bytes:
-        raise RuntimeError("Получен пустой видеофайл.")
-
-    try:
-        from static_ffmpeg import run as static_ffmpeg_run
-        ffmpeg_path, ffprobe_path = (
-            static_ffmpeg_run.get_or_fetch_platform_executables_else_raise()
-        )
-    except Exception as e:
-        raise RuntimeError(f"Не удалось подготовить FFmpeg: {str(e)[:700]}") from e
-
-    with tempfile.TemporaryDirectory(prefix="rudroid_watermark_") as temp_dir:
-        temp_path = Path(temp_dir)
-        input_path = temp_path / "input.mp4"
-        output_path = temp_path / "watermarked.mp4"
-        input_path.write_bytes(video_bytes)
-
-        # Получаем размер именно исходного видео. Это надёжнее scale2ref:
-        # разные сборки FFmpeg по-разному обрабатывают старый scale2ref.
-        probe = subprocess.run(
-            [
-                str(ffprobe_path), "-v", "error",
-                "-select_streams", "v:0",
-                "-show_entries", "stream=width,height",
-                "-of", "csv=s=x:p=0", str(input_path),
-            ],
-            check=True,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            timeout=60,
-        )
-        dimensions = probe.stdout.strip().splitlines()[0].split("x")
-        if len(dimensions) != 2:
-            raise RuntimeError(f"FFprobe вернул непонятный размер видео: {probe.stdout!r}")
-        video_width, video_height = map(int, dimensions)
-        if video_width < 1 or video_height < 1:
-            raise RuntimeError("FFprobe определил некорректный размер видео.")
-
-        watermark_width = max(64, int(video_width * 0.18))
-        margin = max(12, int(video_width * 0.02))
-
-        # Ключ удаляет зелёный фон; масштабирование делается по ширине
-        # исходного видео, после чего слой явно накладывается поверх него.
-        filter_complex = (
-            f"[1:v]chromakey=0x00FF00:0.30:0.08,"
-            f"scale={watermark_width}:-1:flags=lanczos,"
-            "format=rgba[wm];"
-            f"[0:v][wm]overlay=x=W-w-{margin}:y=H-h-{margin}:"
-            "shortest=1:format=auto[v]"
-        )
-
-        command = [
-            str(ffmpeg_path),
-            "-hide_banner", "-loglevel", "error", "-y",
-            "-i", str(input_path),
-            "-stream_loop", "-1", "-i", str(watermark_path),
-            "-filter_complex_threads", "1",
-            "-filter_threads", "1",
-            "-filter_complex", filter_complex,
-            "-map", "[v]", "-map", "0:a?",
-            "-c:v", "libx264", "-threads", "1",
-            "-preset", "ultrafast", "-crf", "22",
-            "-pix_fmt", "yuv420p",
-            "-c:a", "aac", "-b:a", "192k",
-            "-movflags", "+faststart",
-            str(output_path),
-        ]
-
-        try:
-            subprocess.run(
-                command,
-                check=True,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                timeout=600,
-            )
-        except subprocess.TimeoutExpired as e:
-            raise RuntimeError("FFmpeg не успел наложить ватермарку за 10 минут.") from e
-        except subprocess.CalledProcessError as e:
-            error_text = (e.stderr or b"").decode("utf-8", errors="replace")
-            stdout_text = (e.stdout or b"").decode("utf-8", errors="replace")
-            details = error_text[-1500:] or stdout_text[-1500:]
-            if not details.strip():
-                details = (
-                    "FFmpeg завершился без диагностического сообщения. "
-                    f"Код завершения: {e.returncode}."
-                )
-            raise RuntimeError(f"FFmpeg не смог наложить ватермарку: {details}") from e
-
-        if not output_path.is_file() or output_path.stat().st_size == 0:
-            raise RuntimeError("FFmpeg завершился, но обработанное видео не создано.")
-
-        # Проверяем, что выходной файл действительно читается и содержит видео.
-        verify = subprocess.run(
-            [
-                str(ffprobe_path), "-v", "error",
-                "-select_streams", "v:0",
-                "-show_entries", "stream=codec_name,width,height",
-                "-of", "default=noprint_wrappers=1",
-                str(output_path),
-            ],
-            check=True,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            timeout=60,
-        )
-        if "codec_name=" not in verify.stdout:
-            raise RuntimeError("FFprobe не обнаружил видеопоток в обработанном файле.")
-
-        return output_path.read_bytes()
-
-
 async def download_video_url(video_url: str) -> bytes:
     timeout = httpx.Timeout(180.0, connect=30.0)
 
@@ -854,12 +733,8 @@ async def video(interaction: discord.Interaction, prompt: str):
         )
 
         video_bytes = await download_video_url(video_url)
-        video_bytes = await asyncio.to_thread(
-            apply_animated_watermark, video_bytes
-        )
-
-        await interaction.followup.send(
-            content="Видео готово! Ватермарка наложена.",
+await interaction.followup.send(
+            content="Видео готово!",
             file=discord.File(
                 io.BytesIO(video_bytes),
                 filename="seedance.mp4"
@@ -898,12 +773,8 @@ async def videomini(interaction: discord.Interaction, prompt: str):
         )
 
         video_bytes = await download_video_url(video_url)
-        video_bytes = await asyncio.to_thread(
-            apply_animated_watermark, video_bytes
-        )
-
-        await interaction.followup.send(
-            content="Seedance 2.0 Mini — видео готово! Ватермарка наложена.",
+await interaction.followup.send(
+            content="Seedance 2.0 Mini — видео готово!",
             file=discord.File(
                 io.BytesIO(video_bytes),
                 filename="seedance_mini.mp4"
@@ -988,12 +859,7 @@ async def grokvideo(
 
         if not video_bytes:
             raise GrokError("Провайдер вернул пустой видеофайл.")
-
-        video_bytes = await asyncio.to_thread(
-            apply_animated_watermark, video_bytes
-        )
-
-        video_file = discord.File(
+video_file = discord.File(
             io.BytesIO(video_bytes),
             filename="grok_imagine.mp4"
         )
@@ -1090,12 +956,7 @@ async def sd25_command(
 
         if not video_bytes:
             raise Seedance25Error("Провайдер вернул пустой видеофайл.")
-
-        video_bytes = await asyncio.to_thread(
-            apply_animated_watermark, video_bytes
-        )
-
-        video_file = discord.File(
+video_file = discord.File(
             io.BytesIO(video_bytes),
             filename="seedance25.mp4"
         )
@@ -1389,12 +1250,7 @@ async def ltxvid(
                 color=discord.Color.green(),
             )
         )
-
-        video_bytes = await asyncio.to_thread(
-            apply_animated_watermark, video_bytes
-        )
-
-        try:
+try:
             video_file = discord.File(
                 io.BytesIO(video_bytes),
                 filename=f"{model.value}.mp4"
@@ -1706,12 +1562,7 @@ async def minimax_command(
 
         if not video_bytes:
             raise MiniMaxError("Скачанное видео пустое.")
-
-        video_bytes = await asyncio.to_thread(
-            apply_animated_watermark, video_bytes
-        )
-
-        video_file = discord.File(
+video_file = discord.File(
             io.BytesIO(video_bytes),
             filename="minimax_h3.mp4"
         )
@@ -1878,12 +1729,7 @@ async def run_otari_video(
 
         if not video_bytes:
             raise OtariError("Otari вернул пустое видео.")
-
-        video_bytes = await asyncio.to_thread(
-            apply_animated_watermark, video_bytes
-        )
-
-        video_file = discord.File(
+video_file = discord.File(
             io.BytesIO(video_bytes),
             filename="otari_minimax_h3.mp4"
         )
