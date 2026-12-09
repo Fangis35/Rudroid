@@ -1252,7 +1252,7 @@ async def ltxvid(
                 color=discord.Color.green(),
             )
         )
-try:
+        try:
             video_file = discord.File(
                 io.BytesIO(video_bytes),
                 filename=f"{model.value}.mp4"
