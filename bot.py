@@ -2194,6 +2194,11 @@ async def vivagostatus(interaction: discord.Interaction, task_id: str):
             and item.get("content_id")
             and item.get("status") in (1, "1", "approved", "completed", "success")
         ]
+        if not ready and status.lower() in ("completed", "2"):
+            ready = [
+                item for item in sub_assets
+                if isinstance(item, dict) and item.get("content_id")
+            ]
 
         if ready:
             lines.append("Видео найдено. Скачиваю…")
