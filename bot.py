@@ -2155,8 +2155,39 @@ async def vivagostatus(interaction: discord.Interaction, task_id: str):
     try:
         record = await vivago.get_task_status(task_id)
         status = str(record.get("status", "unknown"))
-        details = vivago._task_error_details(record)
         sub_assets = record.get("sub_assets") or []
+
+        lines = [
+            "**Vivago — статус задачи**",
+            f"ID: `{task_id}`",
+            f"Статус: **{status}**",
+            f"Поля ответа: `{', '.join(sorted(record.keys()))[:500]}`",
+        ]
+
+        progress = record.get("progress")
+        if isinstance(progress, (int, float)):
+            lines.append(f"Прогресс от Vivago: {progress}")
+
+        if sub_assets:
+            lines.append(f"Количество sub_assets: {len(sub_assets)}")
+            for index, asset in enumerate(sub_assets[:4], start=1):
+                if isinstance(asset, dict):
+                    asset_status = asset.get("status", "нет поля status")
+                    has_content_id = bool(
+                        asset.get("content_id")
+                        or asset.get("contentId")
+                        or asset.get("id")
+                    )
+                    lines.append(
+                        f"Подзадача {index}: status=`{asset_status}`, "
+                        f"ключи=`{', '.join(sorted(asset.keys()))[:250]}`, "
+                        f"ID файла найден: {'да' if has_content_id else 'нет'}"
+                    )
+                else:
+                    lines.append(f"Подзадача {index}: тип `{type(asset).__name__}`")
+        else:
+            lines.append("Vivago не вернул sub_assets.")
+
         ready = [
             item for item in sub_assets
             if isinstance(item, dict)
@@ -2164,19 +2195,9 @@ async def vivagostatus(interaction: discord.Interaction, task_id: str):
             and item.get("status") in (1, "1", "approved", "completed", "success")
         ]
 
-        lines = [
-            "**Vivago — статус задачи**",
-            f"ID: `{task_id}`",
-            f"Статус: **{status}**",
-        ]
-
-        progress = record.get("progress")
-        if isinstance(progress, (int, float)):
-            lines.append(f"Прогресс: {progress}%")
-
         if ready:
-            lines.append("Видео готово. Скачиваю файл…")
-            await interaction.followup.send("\n".join(lines))
+            lines.append("Видео найдено. Скачиваю…")
+            await interaction.followup.send("\n".join(lines)[:1800])
             video_bytes = await vivago.download_completed_video(task_id)
             video_file = discord.File(
                 io.BytesIO(video_bytes),
@@ -2189,9 +2210,12 @@ async def vivagostatus(interaction: discord.Interaction, task_id: str):
             return
 
         if status.lower() in ("3", "failed", "rejected", "moderated", "error"):
-            lines.append(f"Детали: {details}")
+            lines.append(f"Детали: {vivago._task_error_details(record)}")
         else:
-            lines.append("Готового видео пока нет. Можно проверить этот ID позже.")
+            lines.append(
+                "Пока не удалось определить файл. Отправь этот диагностический вывод, "
+                "чтобы настроить извлечение видео под фактический ответ Vivago."
+            )
 
         await interaction.followup.send("\n".join(lines)[:1900])
 
