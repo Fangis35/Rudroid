@@ -462,10 +462,13 @@ async def send_video_or_link(
     if not video_bytes:
         raise RuntimeError("Нельзя отправить пустой видеофайл.")
 
-    guild_limit = getattr(interaction.guild, "filesize_limit", 8 * 1024 * 1024)
+    # Сначала пробуем прикрепить файл напрямую в Discord для всех видео
+    # размером до 20 MiB включительно. Реальный лимит сервера всё равно
+    # проверит Discord; если он ниже или API вернёт 413, используем хостинг.
+    discord_threshold = 20 * 1024 * 1024
     size_mb = len(video_bytes) / (1024 * 1024)
 
-    if len(video_bytes) <= guild_limit:
+    if len(video_bytes) <= discord_threshold:
         try:
             await interaction.followup.send(
                 content=content,
@@ -477,6 +480,7 @@ async def send_video_or_link(
                 getattr(exc, "status", None) == 413
                 or "too large" in str(exc).lower()
                 or "entity too large" in str(exc).lower()
+                or "maximum size" in str(exc).lower()
             )
             if not is_size_error:
                 raise
