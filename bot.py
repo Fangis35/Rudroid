@@ -414,6 +414,90 @@ async def download_video_url(video_url: str) -> bytes:
         return response.content
 
 
+async def upload_video_to_catbox(video_bytes: bytes, filename: str) -> str:
+    timeout = httpx.Timeout(300.0, connect=30.0, read=300.0, write=300.0)
+    async with httpx.AsyncClient(timeout=timeout, follow_redirects=True) as client:
+        response = await client.post(
+            "https://catbox.moe/user/api.php",
+            data={"reqtype": "fileupload"},
+            files={"fileToUpload": (filename, video_bytes, "video/mp4")},
+        )
+        response.raise_for_status()
+        url = response.text.strip()
+        if not url.startswith("https://files.catbox.moe/"):
+            raise RuntimeError(f"Catbox вернул неожиданный ответ: {url[:300]}")
+        return url
+
+
+async def upload_video_to_fal(video_bytes: bytes, filename: str) -> str:
+    if not os.getenv("FAL_KEY", "").strip():
+        raise RuntimeError("Не задан FAL_KEY для резервной загрузки.")
+
+    def upload():
+        import fal_client
+        return fal_client.upload(video_bytes, "video/mp4", filename)
+
+    url = await asyncio.to_thread(upload)
+    if not isinstance(url, str) or not url.startswith("https://"):
+        raise RuntimeError("fal.ai не вернул корректную HTTPS-ссылку.")
+    return url
+
+
+async def send_video_or_link(
+    interaction: discord.Interaction,
+    video_bytes: bytes,
+    filename: str,
+    content: str = "Видео готово!",
+) -> str:
+    if not video_bytes:
+        raise RuntimeError("Нельзя отправить пустой видеофайл.")
+
+    guild_limit = getattr(interaction.guild, "filesize_limit", 8 * 1024 * 1024)
+    size_mb = len(video_bytes) / (1024 * 1024)
+
+    if len(video_bytes) <= guild_limit:
+        try:
+            await interaction.followup.send(
+                content=content,
+                file=discord.File(io.BytesIO(video_bytes), filename=filename),
+            )
+            return "discord"
+        except discord.HTTPException as exc:
+            is_size_error = (
+                getattr(exc, "status", None) == 413
+                or "too large" in str(exc).lower()
+                or "entity too large" in str(exc).lower()
+            )
+            if not is_size_error:
+                raise
+
+    errors = []
+    try:
+        url = await upload_video_to_catbox(video_bytes, filename)
+        await interaction.followup.send(
+            content=f"{content}\nФайл слишком большой для Discord ({size_mb:.2f} МБ). "
+                    f"Видео загружено на Catbox: {url}",
+        )
+        return "catbox"
+    except Exception as exc:
+        errors.append(f"Catbox: {type(exc).__name__}: {str(exc)[:350]}")
+
+    try:
+        url = await upload_video_to_fal(video_bytes, filename)
+        await interaction.followup.send(
+            content=f"{content}\nФайл слишком большой для Discord ({size_mb:.2f} МБ). "
+                    f"Резервная загрузка fal.ai: {url}",
+        )
+        return "fal"
+    except Exception as exc:
+        errors.append(f"fal.ai: {type(exc).__name__}: {str(exc)[:350]}")
+
+    raise RuntimeError(
+        "Discord не принял видео, Catbox и fal.ai также не смогли загрузить файл. "
+        + " | ".join(errors)
+    )
+
+
 # -------------------------
 # SERVER WHITELIST COMMANDS
 # -------------------------
@@ -747,12 +831,8 @@ async def video(interaction: discord.Interaction, prompt: str):
         )
 
         video_bytes = await download_video_url(video_url)
-        await interaction.followup.send(
-            content="Видео готово!",
-            file=discord.File(
-                io.BytesIO(video_bytes),
-                filename="seedance.mp4"
-            )
+        await send_video_or_link(
+            interaction, video_bytes, "seedance.mp4", "Видео готово!"
         )
 
     except SeedanceError as e:
@@ -787,12 +867,9 @@ async def videomini(interaction: discord.Interaction, prompt: str):
         )
 
         video_bytes = await download_video_url(video_url)
-        await interaction.followup.send(
-            content="Seedance 2.0 Mini — видео готово!",
-            file=discord.File(
-                io.BytesIO(video_bytes),
-                filename="seedance_mini.mp4"
-            )
+        await send_video_or_link(
+            interaction, video_bytes, "seedance_mini.mp4",
+            "Seedance 2.0 Mini — видео готово!"
         )
 
     except DDDAIError as e:
@@ -873,14 +950,9 @@ async def grokvideo(
 
         if not video_bytes:
             raise GrokError("Провайдер вернул пустой видеофайл.")
-        video_file = discord.File(
-            io.BytesIO(video_bytes),
-            filename="grok_imagine.mp4"
-        )
-
-        await interaction.followup.send(
-            content="Grok Imagine — видео готово!",
-            file=video_file
+        await send_video_or_link(
+            interaction, video_bytes, "grok_imagine.mp4",
+            "Grok Imagine — видео готово!"
         )
 
     except GrokError as e:
@@ -970,14 +1042,9 @@ async def sd25_command(
 
         if not video_bytes:
             raise Seedance25Error("Провайдер вернул пустой видеофайл.")
-        video_file = discord.File(
-            io.BytesIO(video_bytes),
-            filename="seedance25.mp4"
-        )
-
-        await interaction.followup.send(
-            content="Seedance 2.5 — видео готово!",
-            file=video_file
+        await send_video_or_link(
+            interaction, video_bytes, "seedance25.mp4",
+            "Seedance 2.5 — видео готово!"
         )
 
     except Seedance25Error as e:
@@ -1265,14 +1332,9 @@ async def ltxvid(
             )
         )
         try:
-            video_file = discord.File(
-                io.BytesIO(video_bytes),
-                filename=f"{model.value}.mp4"
-            )
-
-            await interaction.followup.send(
-                content=f"{error_name}: видео готово!",
-                file=video_file
+            await send_video_or_link(
+                interaction, video_bytes, f"{model.value}.mp4",
+                f"{error_name}: видео готово!"
             )
 
         except discord.HTTPException as e:
@@ -1576,14 +1638,9 @@ async def minimax_command(
 
         if not video_bytes:
             raise MiniMaxError("Скачанное видео пустое.")
-        video_file = discord.File(
-            io.BytesIO(video_bytes),
-            filename="minimax_h3.mp4"
-        )
-
-        await interaction.followup.send(
-            content="MiniMax H3 — видео готово!",
-            file=video_file
+        await send_video_or_link(
+            interaction, video_bytes, "minimax_h3.mp4",
+            "MiniMax H3 — видео готово!"
         )
 
     except MiniMaxError as e:
@@ -1743,17 +1800,15 @@ async def run_otari_video(
 
         if not video_bytes:
             raise OtariError("Otari вернул пустое видео.")
-        video_file = discord.File(
-            io.BytesIO(video_bytes),
-            filename="otari_minimax_h3.mp4"
-        )
-
         await interaction.edit_original_response(
             content="✅ **Otari MiniMax H3 — видео готово!**",
             attachments=[],
         )
 
-        await interaction.followup.send(file=video_file)
+        await send_video_or_link(
+            interaction, video_bytes, "otari_minimax_h3.mp4",
+            "Otari MiniMax H3 — видео готово!"
+        )
 
     except OtariError as e:
         await interaction.edit_original_response(
@@ -2053,15 +2108,14 @@ async def run_vivago_seedance(
             on_status=update_status,
         )
 
-        video_file = discord.File(
-            io.BytesIO(video_bytes),
-            filename="generated_video.mp4",
-        )
         await progress_message.edit(
             content=f"**{model_label} — видео готово!**",
             attachments=[],
         )
-        await interaction.followup.send(file=video_file)
+        await send_video_or_link(
+            interaction, video_bytes, "generated_video.mp4",
+            f"{model_label} — видео готово!"
+        )
         await send_long_text(
             interaction,
             prompt,
@@ -2268,15 +2322,15 @@ async def media_status(interaction: discord.Interaction, task_id: str):
             lines.append("Файл найден в sub_assets. Проверяю скачивание…")
             try:
                 video_bytes = await vivago.download_completed_video(task_id)
-                video_file = discord.File(
-                    io.BytesIO(video_bytes),
-                    filename="generated_video.mp4",
+                delivery = await send_video_or_link(
+                    interaction, video_bytes, "generated_video.mp4",
+                    "**Seedance 2.0 — готовое видео:**"
                 )
-                await interaction.followup.send(
-                    content="**Seedance 2.0 — готовое видео:**",
-                    file=video_file,
+                lines.append(
+                    "Видео получено и отправлено: "
+                    + ("Discord" if delivery == "discord" else delivery)
+                    + "."
                 )
-                lines.append("Скачивание видео: успешно.")
             except Exception as download_exc:
                 diagnostic["download_error"] = (
                     f"{type(download_exc).__name__}: {download_exc}"
