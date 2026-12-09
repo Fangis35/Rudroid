@@ -273,10 +273,22 @@ class VivagoProvider:
             and item.get("content_id")
             and item.get("status") in (1, "1", "approved", "completed", "success")
         ]
+        # Vivago может пометить sub_asset статусом -1, даже когда
+        # родительская задача completed и content_id уже выдан.
+        if not ready and str(record.get("status", "")).lower() in ("completed", "2"):
+            ready = [
+                item for item in sub_assets
+                if isinstance(item, dict) and item.get("content_id")
+            ]
         if not ready:
+            diagnostics = [
+                f"status={item.get('status')}, error_code={item.get('error_code')}"
+                for item in sub_assets if isinstance(item, dict)
+            ]
             raise VivagoError(
-                "У задачи пока нет готового видео. "
-                f"Текущий статус: {record.get('status', 'unknown')}."
+                "У задачи пока нет доступного видео. "
+                f"Статус задачи: {record.get('status', 'unknown')}; "
+                f"подзадачи: {'; '.join(diagnostics)[:500]}"
             )
 
         content_id = ready[0].get("content_id")
@@ -443,6 +455,11 @@ class VivagoProvider:
                 and item.get("content_id")
                 and item.get("status") in (1, "1", "approved", "completed", "success")
             ]
+            if not ready and status in ("completed", "2"):
+                ready = [
+                    item for item in sub_assets
+                    if isinstance(item, dict) and item.get("content_id")
+                ]
             if ready:
                 media = ready[0]
                 content_id = media.get("content_id")
