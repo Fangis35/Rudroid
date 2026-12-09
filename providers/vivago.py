@@ -9,7 +9,18 @@ import httpx
 
 
 class VivagoError(Exception):
-    pass
+    def __init__(self, message):
+        # Не раскрываем пользователям внутреннее название сервиса,
+        # домены инфраструктуры и адреса API в текстах ошибок.
+        safe = str(message)
+        safe = re.sub(r"https?://[^\\s\\\"'<>]+", "[скрытый адрес]", safe)
+        safe = re.sub(
+            r"vivago|hidreamai|dev\\.vivago\\.ai",
+            "внутренний сервис",
+            safe,
+            flags=re.IGNORECASE,
+        )
+        super().__init__(safe)
 
 
 class СервисProvider:
