@@ -331,6 +331,29 @@ class VivagoProvider:
         return public_url
 
     @staticmethod
+    def _source_id_from_public_url(public_url, media_type):
+        """Преобразует CDN URL в sourceId в формате, который ждёт Studio API."""
+        try:
+            filename = Path(urlparse(public_url).path).name
+        except Exception:
+            return None
+        if not filename:
+            return None
+
+        if media_type == "image":
+            if not re.match(r"^(?:j_|p_|w_)", filename):
+                return None
+            return re.sub(r"\\.(?:jpe?g|png|gif|webp|avif)$", "", filename, flags=re.IGNORECASE)
+
+        if media_type == "video":
+            return filename if filename.lower().endswith((".mp4", ".mov")) else None
+
+        if media_type == "audio":
+            return filename if filename.lower().endswith((".mp3", ".mpeg", ".wav", ".m4a")) else None
+
+        return None
+
+    @staticmethod
     def _generation_diagnostics(record, task_id):
         lines = [
             f"ID задачи: `{task_id}`",
@@ -555,9 +578,19 @@ class VivagoProvider:
             if not content_type.startswith(media_type + "/"):
                 raise VivagoError(f"{attachment.filename}: ожидается файл типа {media_type}.")
 
+        # API генерации принимает sourceId, а не публичный CDN URL.
+        # Для image расширение удаляется (j_<id>, p_<id>), для video/audio
+        # оно остаётся частью sourceId (например, vivago_<id>.mp4).
         uploaded = {"image": [], "video": [], "audio": []}
         for attachment, media_type in all_files:
-            uploaded[media_type].append(await self._upload(attachment, media_type))
+            public_url = await self._upload(attachment, media_type)
+            source_id = self._source_id_from_public_url(public_url, media_type)
+            if not source_id:
+                raise VivagoError(
+                    f"Файл {attachment.filename} загружен, но не удалось "
+                    "получить идентификатор референса. Генерация не запускалась."
+                )
+            uploaded[media_type].append(source_id)
 
         custom_params = {"generate_audio": bool(generate_audio)}
         if mode in ("edit", "extend"):
