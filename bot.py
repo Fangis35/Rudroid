@@ -2067,6 +2067,7 @@ async def run_vivago_seedance(
     model=[
         app_commands.Choice(name="Seedance 2.0", value="seedance_2.0"),
         app_commands.Choice(name="Seedance 2.0 mini", value="seedance_2.0_mini"),
+        app_commands.Choice(name="Seedance 2.5", value="seedance_2.5"),
     ],
     mode=[
         app_commands.Choice(name="Text-to-Video — только текст", value="text_to_video"),
@@ -2088,6 +2089,11 @@ async def run_vivago_seedance(
         app_commands.Choice(name="13 секунд", value=13),
         app_commands.Choice(name="14 секунд", value=14),
         app_commands.Choice(name="15 секунд", value=15),
+        app_commands.Choice(name="16 секунд", value=16),
+        app_commands.Choice(name="18 секунд", value=18),
+        app_commands.Choice(name="20 секунд", value=20),
+        app_commands.Choice(name="25 секунд", value=25),
+        app_commands.Choice(name="30 секунд", value=30),
     ],
     resolution=[
         app_commands.Choice(name="480p", value="480p"),
@@ -2107,7 +2113,7 @@ async def run_vivago_seedance(
 )
 @bot.tree.command(
     name="seedance2",
-    description="Создать видео через Сервис генерации Seedance 2.0 или 2.0 mini",
+    description="Создать видео через Сервис генерации Seedance 2.0, 2.0 mini или 2.5",
 )
 @app_commands.describe(
     prompt="Описание видео",
@@ -2319,6 +2325,7 @@ async def media_status(interaction: discord.Interaction, task_id: str):
     model=[
         app_commands.Choice(name="Seedance 2.0", value="seedance_2.0"),
         app_commands.Choice(name="Seedance 2.0 mini", value="seedance_2.0_mini"),
+        app_commands.Choice(name="Seedance 2.5", value="seedance_2.5"),
     ],
     duration=[
         app_commands.Choice(name="4 секунды", value=4),
@@ -2333,6 +2340,11 @@ async def media_status(interaction: discord.Interaction, task_id: str):
         app_commands.Choice(name="13 секунд", value=13),
         app_commands.Choice(name="14 секунд", value=14),
         app_commands.Choice(name="15 секунд", value=15),
+        app_commands.Choice(name="16 секунд", value=16),
+        app_commands.Choice(name="18 секунд", value=18),
+        app_commands.Choice(name="20 секунд", value=20),
+        app_commands.Choice(name="25 секунд", value=25),
+        app_commands.Choice(name="30 секунд", value=30),
     ],
     resolution=[
         app_commands.Choice(name="480p", value="480p"),
@@ -2351,7 +2363,7 @@ async def media_status(interaction: discord.Interaction, task_id: str):
 )
 @bot.tree.command(
     name="seedance2text",
-    description="Сервис генерации Seedance 2.0: генерация видео только по тексту",
+    description="Сервис генерации Seedance: генерация видео только по тексту",
 )
 async def seedance2text(
     interaction: discord.Interaction,
