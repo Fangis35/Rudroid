@@ -25,6 +25,7 @@ from providers.ltx23 import LTX23Provider, LTX23Error
 from providers.ltx25 import LTX25Provider, LTX25Error
 from providers.minimax import MiniMaxProvider, MiniMaxError
 from providers.qwen_image import QwenImageProvider, QwenImageError
+from providers.vivago import VivagoProvider, VivagoError
 
 
 # -------------------------
@@ -283,6 +284,7 @@ ltx25 = LTX25Provider()
 minimax = MiniMaxProvider()
 qwenimage = QwenImageProvider()
 otari = OtariProvider()
+vivago = VivagoProvider()
 
 
 # -------------------------
@@ -1907,6 +1909,193 @@ async def minimaxh3(
         image1, image2, image3, image4, image5,
         image6, image7, image8, image9,
         audio1, audio2, audio3
+    )
+
+
+
+
+# -------------------------
+# VIVAGO SEEDANCE 2.0
+# -------------------------
+async def run_vivago_seedance(
+    interaction: discord.Interaction,
+    prompt: str,
+    model: str,
+    mode: str,
+    duration: int,
+    resolution: str,
+    aspect_ratio: str,
+    generate_audio: bool,
+    images=None,
+    videos=None,
+    audios=None,
+):
+    images = images or []
+    videos = videos or []
+    audios = audios or []
+
+    await interaction.response.defer(thinking=True)
+
+    progress_message = await interaction.followup.send(
+        "Vivago: подготавливаем файлы и отправляем запрос…",
+        wait=True,
+    )
+
+    async def update_status(message):
+        await progress_message.edit(content=f"**Seedance 2.0**\n{message}")
+
+    try:
+        video_bytes = await vivago.generate_video(
+            prompt=prompt,
+            model_id=model,
+            mode=mode,
+            duration=duration,
+            resolution=resolution,
+            aspect_ratio=aspect_ratio,
+            generate_audio=generate_audio,
+            images=images,
+            videos=videos,
+            audios=audios,
+            on_status=update_status,
+        )
+
+        video_file = discord.File(
+            io.BytesIO(video_bytes),
+            filename="vivago_seedance2.mp4",
+        )
+        await progress_message.edit(
+            content="**Seedance 2.0 — видео готово!**",
+            attachments=[],
+        )
+        await interaction.followup.send(file=video_file)
+
+    except VivagoError as e:
+        await progress_message.edit(
+            content=f"**Ошибка Vivago:** {str(e)[:1500]}"
+        )
+    except discord.HTTPException as e:
+        await progress_message.edit(
+            content=f"Discord не смог отправить видео: {str(e)[:1000]}"
+        )
+    except Exception as e:
+        await progress_message.edit(
+            content=f"Неожиданная ошибка Vivago: {type(e).__name__}: {str(e)[:1000]}"
+        )
+
+
+@app_commands.choices(
+    model=[
+        app_commands.Choice(name="Seedance 2.0", value="seedance_2.0"),
+        app_commands.Choice(name="Seedance 2.0 mini", value="seedance_2.0_mini"),
+    ],
+    mode=[
+        app_commands.Choice(name="Reference — референсы", value="reference"),
+        app_commands.Choice(name="Keyframes — ключевые кадры", value="keyframes"),
+        app_commands.Choice(name="Edit — редактирование видео", value="edit"),
+        app_commands.Choice(name="Extend — продолжение видео", value="extend"),
+    ],
+    duration=[
+        app_commands.Choice(name="4 секунды", value=4),
+        app_commands.Choice(name="5 секунд", value=5),
+        app_commands.Choice(name="6 секунд", value=6),
+        app_commands.Choice(name="7 секунд", value=7),
+        app_commands.Choice(name="8 секунд", value=8),
+        app_commands.Choice(name="9 секунд", value=9),
+        app_commands.Choice(name="10 секунд", value=10),
+        app_commands.Choice(name="11 секунд", value=11),
+        app_commands.Choice(name="12 секунд", value=12),
+        app_commands.Choice(name="13 секунд", value=13),
+        app_commands.Choice(name="14 секунд", value=14),
+        app_commands.Choice(name="15 секунд", value=15),
+    ],
+    resolution=[
+        app_commands.Choice(name="480p", value="480p"),
+        app_commands.Choice(name="720p", value="720p"),
+        app_commands.Choice(name="1080p", value="1080p"),
+        app_commands.Choice(name="4K", value="4k"),
+    ],
+    aspect_ratio=[
+        app_commands.Choice(name="16:9", value="16:9"),
+        app_commands.Choice(name="9:16", value="9:16"),
+        app_commands.Choice(name="1:1", value="1:1"),
+        app_commands.Choice(name="4:3", value="4:3"),
+        app_commands.Choice(name="3:4", value="3:4"),
+        app_commands.Choice(name="21:9", value="21:9"),
+        app_commands.Choice(name="Как в исходнике", value="keep"),
+    ],
+)
+@bot.tree.command(
+    name="seedance2",
+    description="Создать видео через Vivago Seedance 2.0 или 2.0 mini",
+)
+@app_commands.describe(
+    prompt="Описание видео",
+    model="Модель",
+    mode="Режим генерации",
+    duration="Длительность",
+    resolution="Разрешение",
+    aspect_ratio="Соотношение сторон",
+    generate_audio="Генерировать звук",
+    image1="Изображение-референс 1",
+    image2="Изображение-референс 2",
+    image3="Изображение-референс 3",
+    image4="Изображение-референс 4",
+    image5="Изображение-референс 5",
+    image6="Изображение-референс 6",
+    image7="Изображение-референс 7",
+    image8="Изображение-референс 8",
+    image9="Изображение-референс 9",
+    video1="Видео-референс 1",
+    video2="Видео-референс 2",
+    video3="Видео-референс 3",
+    audio1="Аудио-референс 1",
+    audio2="Аудио-референс 2",
+    audio3="Аудио-референс 3",
+)
+async def seedance2(
+    interaction: discord.Interaction,
+    prompt: str,
+    model: app_commands.Choice[str],
+    mode: app_commands.Choice[str],
+    duration: app_commands.Choice[int],
+    resolution: app_commands.Choice[str],
+    aspect_ratio: app_commands.Choice[str],
+    generate_audio: bool = True,
+    image1: discord.Attachment = None,
+    image2: discord.Attachment = None,
+    image3: discord.Attachment = None,
+    image4: discord.Attachment = None,
+    image5: discord.Attachment = None,
+    image6: discord.Attachment = None,
+    image7: discord.Attachment = None,
+    image8: discord.Attachment = None,
+    image9: discord.Attachment = None,
+    video1: discord.Attachment = None,
+    video2: discord.Attachment = None,
+    video3: discord.Attachment = None,
+    audio1: discord.Attachment = None,
+    audio2: discord.Attachment = None,
+    audio3: discord.Attachment = None,
+):
+    images = [x for x in (
+        image1, image2, image3, image4, image5,
+        image6, image7, image8, image9
+    ) if x is not None]
+    videos = [x for x in (video1, video2, video3) if x is not None]
+    audios = [x for x in (audio1, audio2, audio3) if x is not None]
+
+    await run_vivago_seedance(
+        interaction=interaction,
+        prompt=prompt,
+        model=model.value,
+        mode=mode.value,
+        duration=duration.value,
+        resolution=resolution.value,
+        aspect_ratio=aspect_ratio.value,
+        generate_audio=generate_audio,
+        images=images,
+        videos=videos,
+        audios=audios,
     )
 
 
