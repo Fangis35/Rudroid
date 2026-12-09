@@ -343,7 +343,7 @@ class VivagoProvider:
         if media_type == "image":
             if not re.match(r"^(?:j_|p_|w_)", filename):
                 return None
-            return re.sub(r"\\.(?:jpe?g|png|gif|webp|avif)$", "", filename, flags=re.IGNORECASE)
+            return re.sub(r"\.(?:jpe?g|png|gif|webp|avif)$", "", filename, flags=re.IGNORECASE)
 
         if media_type == "video":
             return filename if filename.lower().endswith((".mp4", ".mov")) else None
