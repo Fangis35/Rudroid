@@ -335,11 +335,23 @@ class MyBot(commands.Bot):
 
         synced = await self.tree.sync()
 
+        # Глобальные команды Discord могут обновляться с задержкой.
+        # На разрешённых серверах регистрируем копии как guild-команды,
+        # чтобы новые команды и варианты выбора появлялись сразу.
+        for server_id in sorted(allowed_servers):
+            try:
+                guild = discord.Object(id=int(server_id))
+                self.tree.copy_global_to(guild=guild)
+                await self.tree.sync(guild=guild)
+                print(f"Команды обновлены для сервера: {server_id}")
+            except Exception as e:
+                print(f"Не удалось обновить команды сервера {server_id}: {e}")
+
         print("\nКОМАНДЫ НА DISCORD:")
         for command in synced:
             print(f"- /{command.name}")
 
-        print(f"\nВсего синхронизировано: {len(synced)}")
+        print(f"\nВсего глобально синхронизировано: {len(synced)}")
         print(f"Rudroid запущен: {self.user}")
         print(f"Разрешённых серверов: {len(allowed_servers)}")
 
@@ -2126,6 +2138,71 @@ async def seedance2(
         images=images,
         videos=videos,
         audios=audios,
+    )
+
+
+# -------------------------
+# VIVAGO TEXT-TO-VIDEO (ОТДЕЛЬНАЯ КОМАНДА)
+# -------------------------
+@app_commands.choices(
+    model=[
+        app_commands.Choice(name="Seedance 2.0", value="seedance_2.0"),
+        app_commands.Choice(name="Seedance 2.0 mini", value="seedance_2.0_mini"),
+    ],
+    duration=[
+        app_commands.Choice(name="4 секунды", value=4),
+        app_commands.Choice(name="5 секунд", value=5),
+        app_commands.Choice(name="6 секунд", value=6),
+        app_commands.Choice(name="7 секунд", value=7),
+        app_commands.Choice(name="8 секунд", value=8),
+        app_commands.Choice(name="9 секунд", value=9),
+        app_commands.Choice(name="10 секунд", value=10),
+        app_commands.Choice(name="11 секунд", value=11),
+        app_commands.Choice(name="12 секунд", value=12),
+        app_commands.Choice(name="13 секунд", value=13),
+        app_commands.Choice(name="14 секунд", value=14),
+        app_commands.Choice(name="15 секунд", value=15),
+    ],
+    resolution=[
+        app_commands.Choice(name="480p", value="480p"),
+        app_commands.Choice(name="720p", value="720p"),
+        app_commands.Choice(name="1080p", value="1080p"),
+        app_commands.Choice(name="4K", value="4k"),
+    ],
+    aspect_ratio=[
+        app_commands.Choice(name="16:9", value="16:9"),
+        app_commands.Choice(name="9:16", value="9:16"),
+        app_commands.Choice(name="1:1", value="1:1"),
+        app_commands.Choice(name="4:3", value="4:3"),
+        app_commands.Choice(name="3:4", value="3:4"),
+        app_commands.Choice(name="21:9", value="21:9"),
+    ],
+)
+@bot.tree.command(
+    name="seedance2text",
+    description="Vivago Seedance 2.0: генерация видео только по тексту",
+)
+async def seedance2text(
+    interaction: discord.Interaction,
+    prompt: str,
+    model: app_commands.Choice[str],
+    duration: app_commands.Choice[int],
+    resolution: app_commands.Choice[str],
+    aspect_ratio: app_commands.Choice[str],
+    generate_audio: bool = True,
+):
+    await run_vivago_seedance(
+        interaction=interaction,
+        prompt=prompt,
+        model=model.value,
+        mode="text_to_video",
+        duration=duration.value,
+        resolution=resolution.value,
+        aspect_ratio=aspect_ratio.value,
+        generate_audio=generate_audio,
+        images=[],
+        videos=[],
+        audios=[],
     )
 
 
