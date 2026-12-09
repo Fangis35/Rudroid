@@ -25,7 +25,7 @@ from providers.ltx23 import LTX23Provider, LTX23Error
 from providers.ltx25 import LTX25Provider, LTX25Error
 from providers.minimax import MiniMaxProvider, MiniMaxError
 from providers.qwen_image import QwenImageProvider, QwenImageError
-from providers.vivago import VivagoProvider, VivagoError
+from providers.vivago import Сервис генерацииProvider, VivagoError
 
 
 # -------------------------
@@ -284,7 +284,7 @@ ltx25 = LTX25Provider()
 minimax = MiniMaxProvider()
 qwenimage = QwenImageProvider()
 otari = OtariProvider()
-vivago = VivagoProvider()
+vivago = Сервис генерацииProvider()
 
 
 # -------------------------
@@ -1932,25 +1932,25 @@ async def minimaxh3(
 # VIVAGO SESSION CHECK
 # -------------------------
 @bot.tree.command(
-    name="vivagocheck",
-    description="Проверить авторизацию Vivago без запуска генерации",
+    name="media_check",
+    description="Проверить авторизацию Сервис генерации без запуска генерации",
 )
-async def vivagocheck(interaction: discord.Interaction):
+async def media_check(interaction: discord.Interaction):
     await interaction.response.defer(ephemeral=True, thinking=True)
     try:
         await vivago.check_session()
         await interaction.followup.send(
-            "Авторизация Vivago работает. URL загрузки получен; генерация не запускалась и кредиты не расходовались.",
+            "Авторизация Сервис генерации работает. URL загрузки получен; генерация не запускалась и кредиты не расходовались.",
             ephemeral=True,
         )
     except VivagoError as e:
         await interaction.followup.send(
-            f"Проверка Vivago не пройдена: {str(e)[:1200]}",
+            f"Проверка Сервис генерации не пройдена: {str(e)[:1200]}",
             ephemeral=True,
         )
     except Exception as e:
         await interaction.followup.send(
-            f"Неожиданная ошибка Vivago: {type(e).__name__}: {str(e)[:700]}",
+            f"Неожиданная ошибка Сервис генерации: {type(e).__name__}: {str(e)[:700]}",
             ephemeral=True,
         )
 
@@ -1978,7 +1978,7 @@ async def run_vivago_seedance(
     await interaction.response.defer(thinking=True)
 
     progress_message = await interaction.followup.send(
-        "Vivago: подготавливаем файлы и отправляем запрос…",
+        "Сервис генерации: подготавливаем файлы и отправляем запрос…",
         wait=True,
     )
 
@@ -2006,7 +2006,7 @@ async def run_vivago_seedance(
 
         video_file = discord.File(
             io.BytesIO(video_bytes),
-            filename="vivago_seedance2.mp4",
+            filename="generated_video.mp4",
         )
         await progress_message.edit(
             content="**Seedance 2.0 — видео готово!**",
@@ -2024,7 +2024,7 @@ async def run_vivago_seedance(
         if last_diagnostic and "Диагностика:" not in error_text:
             error_text += "\\n\\nПоследний статус задачи:\\n" + last_diagnostic
         await progress_message.edit(
-            content=f"**Ошибка Vivago:** {error_text[:1800]}"
+            content=f"**Ошибка Сервис генерации:** {error_text[:1800]}"
         )
     except discord.HTTPException as e:
         await progress_message.edit(
@@ -2032,7 +2032,7 @@ async def run_vivago_seedance(
         )
     except Exception as e:
         await progress_message.edit(
-            content=f"Неожиданная ошибка Vivago: {type(e).__name__}: {str(e)[:1000]}"
+            content=f"Неожиданная ошибка Сервис генерации: {type(e).__name__}: {str(e)[:1000]}"
         )
 
 
@@ -2080,7 +2080,7 @@ async def run_vivago_seedance(
 )
 @bot.tree.command(
     name="seedance2",
-    description="Создать видео через Vivago Seedance 2.0 или 2.0 mini",
+    description="Создать видео через Сервис генерации Seedance 2.0 или 2.0 mini",
 )
 @app_commands.describe(
     prompt="Описание видео",
@@ -2157,11 +2157,11 @@ async def seedance2(
 # VIVAGO TASK STATUS
 # -------------------------
 @bot.tree.command(
-    name="vivagostatus",
-    description="Проверить статус Vivago и получить полный ответ в TXT",
+    name="media_status",
+    description="Проверить статус Сервис генерации и получить полный ответ в TXT",
 )
-@app_commands.describe(task_id="ID задачи Vivago")
-async def vivagostatus(interaction: discord.Interaction, task_id: str):
+@app_commands.describe(task_id="ID задачи Сервис генерации")
+async def media_status(interaction: discord.Interaction, task_id: str):
     await interaction.response.defer(thinking=True)
 
     record = None
@@ -2180,14 +2180,14 @@ async def vivagostatus(interaction: discord.Interaction, task_id: str):
         progress = record.get("progress")
 
         lines = [
-            "**Vivago — статус задачи**",
+            "**Сервис генерации — статус задачи**",
             f"ID: `{task_id}`",
             f"Статус: **{status}**",
             f"Количество sub_assets: **{len(sub_assets)}**",
         ]
 
         if isinstance(progress, (int, float)):
-            lines.append(f"Прогресс от Vivago: {progress}")
+            lines.append(f"Прогресс от Сервис генерации: {progress}")
 
         ready = [
             item for item in sub_assets
@@ -2210,7 +2210,7 @@ async def vivagostatus(interaction: discord.Interaction, task_id: str):
                 video_bytes = await vivago.download_completed_video(task_id)
                 video_file = discord.File(
                     io.BytesIO(video_bytes),
-                    filename="vivago_seedance2.mp4",
+                    filename="generated_video.mp4",
                 )
                 await interaction.followup.send(
                     content="**Seedance 2.0 — готовое видео:**",
@@ -2222,13 +2222,13 @@ async def vivagostatus(interaction: discord.Interaction, task_id: str):
                     f"{type(download_exc).__name__}: {download_exc}"
                 )
                 lines.append(
-                    "Скачивание видео не удалось. Полный ответ Vivago "
+                    "Скачивание видео не удалось. Полный ответ Сервис генерации "
                     "и текст ошибки приложены в TXT."
                 )
         else:
             lines.append(
                 "Подходящий готовый файл пока не определён. "
-                "Полный ответ Vivago приложен в TXT."
+                "Полный ответ Сервис генерации приложен в TXT."
             )
 
         diagnostic_text = json.dumps(
@@ -2239,7 +2239,7 @@ async def vivagostatus(interaction: discord.Interaction, task_id: str):
         )
         diagnostic_file = discord.File(
             io.BytesIO(diagnostic_text.encode("utf-8")),
-            filename=f"vivago_status_{task_id[:40]}.txt",
+            filename=f"media_status_{task_id[:40]}.txt",
         )
 
         await interaction.followup.send(
@@ -2257,10 +2257,10 @@ async def vivagostatus(interaction: discord.Interaction, task_id: str):
         )
         diagnostic_file = discord.File(
             io.BytesIO(diagnostic_text.encode("utf-8")),
-            filename=f"vivago_status_{task_id[:40]}.txt",
+            filename=f"media_status_{task_id[:40]}.txt",
         )
         await interaction.followup.send(
-            content=f"Ошибка проверки Vivago: {str(e)[:1200]}\nПолная диагностика приложена файлом.",
+            content=f"Ошибка проверки Сервис генерации: {str(e)[:1200]}\nПолная диагностика приложена файлом.",
             file=diagnostic_file,
         )
     except discord.HTTPException as e:
@@ -2277,7 +2277,7 @@ async def vivagostatus(interaction: discord.Interaction, task_id: str):
         )
         diagnostic_file = discord.File(
             io.BytesIO(diagnostic_text.encode("utf-8")),
-            filename=f"vivago_status_{task_id[:40]}.txt",
+            filename=f"media_status_{task_id[:40]}.txt",
         )
         await interaction.followup.send(
             content=f"Неожиданная ошибка: {type(e).__name__}: {str(e)[:900]}\nПолная диагностика приложена файлом.",
@@ -2324,7 +2324,7 @@ async def vivagostatus(interaction: discord.Interaction, task_id: str):
 )
 @bot.tree.command(
     name="seedance2text",
-    description="Vivago Seedance 2.0: генерация видео только по тексту",
+    description="Сервис генерации Seedance 2.0: генерация видео только по тексту",
 )
 async def seedance2text(
     interaction: discord.Interaction,
