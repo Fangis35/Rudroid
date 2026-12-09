@@ -242,6 +242,81 @@ class VivagoProvider:
 
         return filename
 
+    async def get_task_status(self, task_id):
+        task_id = str(task_id).strip()
+        if not task_id:
+            raise VivagoError("Не указан ID задачи Vivago.")
+
+        body = await self._api(
+            "POST",
+            "/api/agent/v1/studio/status",
+            json={"task_id_list": [task_id]},
+        )
+        status_data = body.get("data", body) if isinstance(body, dict) else body
+        if isinstance(status_data, dict):
+            records = status_data.get("list") or status_data.get("tasks") or []
+        else:
+            records = status_data if isinstance(status_data, list) else []
+
+        if not records or not isinstance(records[0], dict):
+            raise VivagoError(
+                f"Vivago не нашёл задачу {task_id}. Ответ: {str(body)[:700]}"
+            )
+        return records[0]
+
+    async def download_completed_video(self, task_id):
+        record = await self.get_task_status(task_id)
+        sub_assets = record.get("sub_assets") or []
+        ready = [
+            item for item in sub_assets
+            if isinstance(item, dict)
+            and item.get("content_id")
+            and item.get("status") in (1, "1", "approved", "completed", "success")
+        ]
+        if not ready:
+            raise VivagoError(
+                "У задачи пока нет готового видео. "
+                f"Текущий статус: {record.get('status', 'unknown')}."
+            )
+
+        content_id = ready[0].get("content_id")
+        download = await self._api(
+            "GET",
+            "/api/gw/v2/downloads/media",
+            params={
+                "content_id": content_id,
+                "media_type": "video",
+                "product": "agent",
+            },
+        )
+        download_data = self._unwrap(download)
+        url = (
+            download_data.get("url")
+            or download_data.get("download_url")
+            or download_data.get("downloadUrl")
+            or download.get("url")
+            or download.get("download_url")
+        )
+        if not isinstance(url, str) or not url.startswith("http"):
+            raise VivagoError(
+                "Задача готова, но Vivago не вернул ссылку скачивания. "
+                f"Ответ: {str(download)[:700]}"
+            )
+
+        client = await self._get_client()
+        try:
+            response = await client.get(
+                url,
+                follow_redirects=True,
+                timeout=httpx.Timeout(240.0, connect=30.0, read=240.0),
+            )
+            response.raise_for_status()
+        except httpx.HTTPError as e:
+            raise VivagoError(f"Не удалось скачать готовое видео: {e}")
+        if not response.content:
+            raise VivagoError("Vivago вернул пустой видеофайл.")
+        return response.content
+
     async def generate_video(
         self,
         prompt,
