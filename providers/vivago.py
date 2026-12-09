@@ -32,11 +32,19 @@ class VivagoProvider:
             "module": "video_diffusion_seedance",
             "version": "doubao-seedance-2-0-260128",
             "max_resolution": {"480p", "720p", "1080p", "4k"},
+            "max_duration": 15,
         },
         "seedance_2.0_mini": {
             "module": "video_diffusion_seedance_mini",
             "version": "doubao-seedance-2-0-mini-260615",
             "max_resolution": {"480p", "720p"},
+            "max_duration": 15,
+        },
+        "seedance_2.5": {
+            "module": "video_diffusion_seedance",
+            "version": "doubao-seedance-2-5-260628",
+            "max_resolution": {"480p", "720p", "1080p", "4k"},
+            "max_duration": 30,
         },
     }
 
@@ -549,10 +557,12 @@ class VivagoProvider:
             raise VivagoError("Неизвестный режим генерации.")
         if not prompt.strip():
             raise VivagoError("Промпт не может быть пустым.")
-        if not 4 <= duration <= 15:
-            raise VivagoError("Seedance 2.0 поддерживает длительность 4–15 секунд.")
-
         model = self.MODELS[model_id]
+        if not 4 <= duration <= model["max_duration"]:
+            raise VivagoError(
+                f"Для выбранной модели длительность должна быть от 4 до {model['max_duration']} секунд."
+            )
+
         if resolution not in model["max_resolution"]:
             raise VivagoError(
                 "Для выбранной модели недоступно это качество. "
@@ -560,15 +570,15 @@ class VivagoProvider:
             )
 
         if len(images) > 9 or len(videos) > 3 or len(audios) > 3:
-            raise VivagoError("Лимиты: до 9 изображений, 3 видео и 3 аудио.")
+            raise VivagoError("В этой команде доступно до 9 изображений, 3 видео и 3 аудио-референсов.")
         if mode == "text_to_video" and (images or videos or audios):
             raise VivagoError("Режим Text-to-Video не принимает вложения. Убери изображения, видео и аудио.")
         if mode == "keyframes" and (not 1 <= len(images) <= 2 or videos or audios):
             raise VivagoError("Режим keyframes требует 1–2 изображения и не принимает видео/аудио.")
         if mode in ("edit", "extend") and (not 1 <= len(videos) <= 3 or images or audios):
             raise VivagoError(f"Режим {mode} требует 1–3 видео и не принимает другие референсы.")
-        if mode == "reference" and audios and not (images or videos):
-            raise VivagoError("Для аудио-референсов нужно добавить хотя бы одно изображение или видео.")
+        if mode == "reference" and model_id != "seedance_2.5" and audios and not (images or videos):
+            raise VivagoError("Для аудио-референсов Seedance 2.0 нужно добавить хотя бы одно изображение или видео.")
 
         all_files = [(x, "image") for x in images] + [(x, "video") for x in videos] + [(x, "audio") for x in audios]
         for attachment, media_type in all_files:
