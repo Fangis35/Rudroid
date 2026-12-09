@@ -2421,62 +2421,57 @@ async def seedance2text(
 # -------------------------
 @bot.tree.command(
     name="stockimgcheck",
-    description="Проверить доступность адресов Stockimg staging"
+    description="Проверить Stockimg staging endpoint без запуска генерации"
 )
 async def stockimgcheck(interaction: discord.Interaction):
     await interaction.response.defer(ephemeral=True, thinking=True)
 
-    candidates = [
-        "https://staging.stockimg.ai",
-        "https://api.staging.stockimg.ai",
-        "https://staging-api.stockimg.ai",
-        "https://api-staging.stockimg.ai",
-    ]
-    paths = ("/api-docs", "/openapi.json")
-    results = []
+    api_key = os.getenv("STOCKIMG_API_KEY")
+    if not api_key:
+        await interaction.followup.send(
+            "Не задан STOCKIMG_API_KEY в переменных окружения хостинга.",
+            ephemeral=True,
+        )
+        return
 
-    timeout = httpx.Timeout(8.0, connect=5.0)
-
+    url = "https://staging.stockimg.ai/v1"
+    timeout = httpx.Timeout(15.0, connect=8.0)
     try:
-        async with httpx.AsyncClient(
-            timeout=timeout,
-            follow_redirects=True,
-        ) as client:
-            for base_url in candidates:
-                host_results = []
+        async with httpx.AsyncClient(timeout=timeout, follow_redirects=True) as client:
+            response = await client.get(
+                url,
+                headers={
+                    "Authorization": f"Bearer {api_key}",
+                    "Accept": "application/json",
+                },
+            )
 
-                for path in paths:
-                    url = base_url + path
-                    try:
-                        response = await client.get(url)
-                        host_results.append(
-                            f"{path}: HTTP {response.status_code}"
-                        )
-                    except httpx.TimeoutException:
-                        host_results.append(f"{path}: тайм-аут")
-                    except httpx.HTTPError as e:
-                        host_results.append(
-                            f"{path}: {type(e).__name__}"
-                        )
-
-                results.append(
-                    f"**{base_url}**\n" + "\n".join(host_results)
-                )
-
+        content_type = response.headers.get("content-type", "не указан")
+        body = response.text[:1000].strip() or "(пустое тело ответа)"
         message = (
-            "**Проверка Stockimg staging завершена.**\n\n"
-            + "\n\n".join(results)
-            + "\n\nЭто только проверка доступности адресов и документации. "
-              "Она не запускает генерацию и не расходует баланс."
+            "**Проверка Stockimg staging /v1**\n"
+            f"HTTP: **{response.status_code}**\n"
+            f"Content-Type: {content_type}\n"
+            f"Финальный URL: {str(response.url)[:250]}\n"
+            "Генерация не запускалась, баланс не расходуется.\n\n"
+            f"Ответ сервера:\n{body[:900]}"
         )
         await interaction.followup.send(message[:1900], ephemeral=True)
-
+    except httpx.TimeoutException:
+        await interaction.followup.send(
+            "Stockimg staging /v1: превышено время ожидания. Генерация не запускалась.",
+            ephemeral=True,
+        )
+    except httpx.HTTPError as e:
+        await interaction.followup.send(
+            f"Ошибка HTTP-подключения к Stockimg: {type(e).__name__}: {str(e)[:500]}",
+            ephemeral=True,
+        )
     except Exception as e:
         await interaction.followup.send(
             f"Ошибка проверки Stockimg: {type(e).__name__}: {str(e)[:500]}",
             ephemeral=True,
         )
-
 
 # -------------------------
 # START
