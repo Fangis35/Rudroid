@@ -660,11 +660,13 @@ class VivagoProvider:
 
             record = records[0] if records and isinstance(records[0], dict) else {}
             status = str(record.get("status", "generating")).lower()
-            if status != last_status:
-                if on_status:
-                    diagnostic = self._generation_diagnostics(record, task_id)
-                    await on_status(f"Статус сервисом: {status}\\n{diagnostic}")
-                last_status = status
+            if on_status:
+                diagnostic = self._generation_diagnostics(record, task_id)
+                await on_status(
+                    f"Статус сервисом: {status}\\n{diagnostic}",
+                    record.get("progress"),
+                )
+            last_status = status
 
             sub_assets = record.get("sub_assets") or []
             ready = [
