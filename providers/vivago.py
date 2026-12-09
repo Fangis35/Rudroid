@@ -14,6 +14,7 @@ class VivagoError(Exception):
 
 class VivagoProvider:
     BASE_URL = "https://dev.vivago.ai"
+    IMAGE_PREFIX = "https://vivago-storage.hidreamai.net/image/"
     MODELS = {
         "seedance_2.0": {
             "module": "video_diffusion_seedance",
@@ -240,6 +241,11 @@ class VivagoProvider:
                 f"Ошибка загрузки {attachment.filename}: HTTP "
                 f"{upload_response.status_code} {upload_response.text[:300]}"
             )
+
+        # API генерации принимает публичный адрес ассета, а не имя объекта
+        # и не временный signed PUT URL. Vivago web bundle задаёт imagePrefix.
+        if media_type == "image":
+            return self.IMAGE_PREFIX + filename
 
         return filename
 
