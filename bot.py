@@ -2018,6 +2018,7 @@ async def run_vivago_seedance(
         app_commands.Choice(name="Seedance 2.0 mini", value="seedance_2.0_mini"),
     ],
     mode=[
+        app_commands.Choice(name="Text-to-Video — только текст", value="text_to_video"),
         app_commands.Choice(name="Reference — референсы", value="reference"),
         app_commands.Choice(name="Keyframes — ключевые кадры", value="keyframes"),
         app_commands.Choice(name="Edit — редактирование видео", value="edit"),
