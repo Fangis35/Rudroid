@@ -2031,9 +2031,9 @@ async def run_vivago_seedance(
             progress_line = f"Прогресс: **{percent:.0f}%**"
 
         content = (
-            f"**{model_label}**\\n"
-            f"{progress_line}\\n"
-            f"`{bar}`\\n"
+            f"**{model_label}**\n"
+            f"{progress_line}\n"
+            f"`{bar}`\n"
             f"{last_diagnostic[:1400]}"
         )
         await progress_message.edit(content=content)
