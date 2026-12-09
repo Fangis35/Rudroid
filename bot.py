@@ -1982,8 +1982,12 @@ async def run_vivago_seedance(
         wait=True,
     )
 
+    last_diagnostic = ""
+
     async def update_status(message):
-        await progress_message.edit(content=f"**Seedance 2.0**\n{message}")
+        nonlocal last_diagnostic
+        last_diagnostic = str(message or "")
+        await progress_message.edit(content=f"**Seedance 2.0**\\n{last_diagnostic[:1700]}")
 
     try:
         video_bytes = await vivago.generate_video(
@@ -2009,10 +2013,18 @@ async def run_vivago_seedance(
             attachments=[],
         )
         await interaction.followup.send(file=video_file)
+        if last_diagnostic:
+            await interaction.followup.send(
+                "**Диагностика завершённой генерации**\\n"
+                + last_diagnostic[:1700]
+            )
 
     except VivagoError as e:
+        error_text = str(e)
+        if last_diagnostic and "Диагностика:" not in error_text:
+            error_text += "\\n\\nПоследний статус задачи:\\n" + last_diagnostic
         await progress_message.edit(
-            content=f"**Ошибка Vivago:** {str(e)[:1500]}"
+            content=f"**Ошибка Vivago:** {error_text[:1800]}"
         )
     except discord.HTTPException as e:
         await progress_message.edit(
