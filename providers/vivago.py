@@ -216,12 +216,30 @@ class VivagoProvider:
                 "audio": ".mp3",
             }[media_type]
 
-        filename = f"vivago_{uuid.uuid4().hex}{suffix}"
         content_type = attachment.content_type or {
             "image": "image/jpeg",
             "video": "video/mp4",
             "audio": "audio/mpeg",
         }[media_type]
+
+        # В Vivago ID изображения — не обычное имя файла:
+        # JPEG: j_<id>.jpg, PNG: p_<id>.png.
+        # Префикс является частью ключа GCS, поэтому его нельзя опускать.
+        image_suffix = None
+        if media_type == "image":
+            if suffix in (".jpg", ".jpeg") or content_type == "image/jpeg":
+                filename = f"j_{uuid.uuid4().hex}"
+                image_suffix = ".jpg"
+            elif suffix == ".png" or content_type == "image/png":
+                filename = f"p_{uuid.uuid4().hex}"
+                image_suffix = ".png"
+            else:
+                raise VivagoError(
+                    f"Формат изображения {suffix or content_type} пока не поддерживается. "
+                    "Используй JPG или PNG."
+                )
+        else:
+            filename = f"vivago_{uuid.uuid4().hex}{suffix}"
 
         # Vivago выдаёт изображениям отдельный GCS bucket.
         # Для видео и аудио используется hidreamai-media.
@@ -260,7 +278,7 @@ class VivagoProvider:
         # Публичные адреса ассетов используют разные CDN-префиксы:
         # изображения — image/, видео и аудио — media host.
         public_url = (
-            self.IMAGE_PREFIX + filename
+            self.IMAGE_PREFIX + filename + image_suffix
             if media_type == "image"
             else self.MEDIA_PREFIX + filename
         )
