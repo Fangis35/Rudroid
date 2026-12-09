@@ -8,7 +8,7 @@ from urllib.parse import urlparse
 import httpx
 
 
-class СервисError(Exception):
+class VivagoError(Exception):
     pass
 
 
@@ -112,7 +112,7 @@ class СервисProvider:
             return
 
         if not self.refresh_token:
-            raise СервисError("Не задан токен сервиса в переменных окружения хостинга.")
+            raise VivagoError("Не задан токен сервиса в переменных окружения хостинга.")
 
         client = await self._get_client()
         try:
@@ -121,10 +121,10 @@ class СервисProvider:
                 headers={"Refresh-Token": self.refresh_token},
             )
         except httpx.HTTPError as e:
-            raise СервисError(f"Не удалось обновить сессию Сервис: {e}")
+            raise VivagoError(f"Не удалось обновить сессию Сервис: {e}")
 
         if response.is_error:
-            raise СервисError(
+            raise VivagoError(
                 f"Сервис не принял refresh token (HTTP {response.status_code}). "
                 "Проверь переменную токен сервиса; сам токен не отправляй в чат."
             )
@@ -132,14 +132,14 @@ class СервисProvider:
         try:
             body = response.json()
         except ValueError:
-            raise СервисError(
+            raise VivagoError(
                 "Сервис вернул неожиданный ответ при обновлении сессии. "
                 f"HTTP {response.status_code}, тип ответа: {response.headers.get('content-type', 'unknown')}."
             )
 
         if isinstance(body, dict) and body.get("code") not in (None, 0, 200, "0", "200"):
             message = body.get("message") or body.get("msg") or "ошибка авторизации"
-            raise СервисError(f"Сервис отклонил обновление сессии: {str(message)[:400]}")
+            raise VivagoError(f"Сервис отклонил обновление сессии: {str(message)[:400]}")
 
         self._session_ready = True
 
@@ -150,29 +150,29 @@ class СервисProvider:
         try:
             response = await client.request(method, path, **kwargs)
         except httpx.HTTPError as e:
-            raise СервисError(f"Ошибка соединения с сервисом: {e}")
+            raise VivagoError(f"Ошибка соединения с сервисом: {e}")
 
         if response.status_code == 401:
             self._session_ready = False
-            raise СервисError(
+            raise VivagoError(
                 "Сессия Сервис истекла или не обновилась (HTTP 401). "
                 "Проверь refresh token в ENV."
             )
 
         if response.is_error:
             detail = response.text[:900]
-            raise СервисError(f"HTTP-ошибка сервиса {response.status_code}: {detail}")
+            raise VivagoError(f"HTTP-ошибка сервиса {response.status_code}: {detail}")
 
         try:
             body = response.json()
         except ValueError:
-            raise СервисError(
+            raise VivagoError(
                 f"Сервис вернул не JSON для {path}: {response.text[:300]}"
             )
 
         if isinstance(body, dict) and body.get("code") not in (None, 0, 200, "0", "200"):
             message = body.get("message") or body.get("msg") or str(body.get("code"))
-            raise СервисError(f"Ошибка API сервиса: {str(message)[:700]}")
+            raise VivagoError(f"Ошибка API сервиса: {str(message)[:700]}")
 
         return body
 
@@ -186,7 +186,7 @@ class СервисProvider:
         data = self._unwrap(body)
         url = data.get("result") or body.get("result")
         if not isinstance(url, str) or not url.startswith("https://"):
-            raise СервисError(
+            raise VivagoError(
                 "Токен принят, но Сервис не выдал URL загрузки. "
                 f"Ответ: {str(body)[:500]}"
             )
@@ -195,7 +195,7 @@ class СервисProvider:
     async def _upload(self, attachment, media_type):
         content = await attachment.read()
         if not content:
-            raise СервисError(f"Файл {attachment.filename} пустой.")
+            raise VivagoError(f"Файл {attachment.filename} пустой.")
 
         suffix = Path(attachment.filename).suffix.lower()
         if not suffix:
@@ -221,7 +221,7 @@ class СервисProvider:
         credential_data = self._unwrap(credentials)
         upload_url = credential_data.get("result") or credentials.get("result")
         if not isinstance(upload_url, str) or not upload_url.startswith("https://"):
-            raise СервисError(
+            raise VivagoError(
                 "Сервис не вернул URL загрузки файла. "
                 f"Ответ credentials: {str(credentials)[:500]}"
             )
@@ -235,10 +235,10 @@ class СервисProvider:
                 timeout=httpx.Timeout(180.0, connect=30.0, read=180.0, write=180.0),
             )
         except httpx.HTTPError as e:
-            raise СервисError(f"Не удалось загрузить {attachment.filename}: {e}")
+            raise VivagoError(f"Не удалось загрузить {attachment.filename}: {e}")
 
         if upload_response.is_error:
-            raise СервисError(
+            raise VivagoError(
                 f"Ошибка загрузки {attachment.filename}: HTTP "
                 f"{upload_response.status_code} {upload_response.text[:300]}"
             )
@@ -262,7 +262,7 @@ class СервисProvider:
                 timeout=httpx.Timeout(90.0, connect=20.0, read=90.0),
             )
         except httpx.HTTPError as e:
-            raise СервисError(
+            raise VivagoError(
                 f"Файл загружен, но публичная ссылка не прошла проверку "
                 f"(ошибка соединения: {type(e).__name__}). Генерация не запускалась."
             )
@@ -274,14 +274,14 @@ class СервисProvider:
         accepted_generic = verify_type.startswith(("application/octet-stream", "binary/octet-stream"))
 
         if verify_response.is_error or not verify_size:
-            raise СервисError(
+            raise VivagoError(
                 f"Файл {attachment.filename} загружен, но ссылка недоступна "
                 f"(HTTP {verify_status}, тип {verify_type or 'не указан'}, "
                 f"{verify_size} байт). Генерация не запускалась."
             )
 
         if not (verify_type.startswith(expected_type) or accepted_generic):
-            raise СервисError(
+            raise VivagoError(
                 f"Файл {attachment.filename} вернулся с неподходящим типом "
                 f"({verify_type or 'не указан'}; ожидался {expected_prefix}). "
                 "Генерация остановлена до отправки запроса."
@@ -319,7 +319,7 @@ class СервисProvider:
     async def get_task_status(self, task_id):
         task_id = str(task_id).strip()
         if not task_id:
-            raise СервисError("Не указан ID задачи.")
+            raise VivagoError("Не указан ID задачи.")
 
         body = await self._api(
             "POST",
@@ -333,7 +333,7 @@ class СервисProvider:
             records = status_data if isinstance(status_data, list) else []
 
         if not records or not isinstance(records[0], dict):
-            raise СервисError(
+            raise VivagoError(
                 f"Сервис не нашёл задачу {task_id}. Ответ: {str(body)[:700]}"
             )
         return records[0]
@@ -420,7 +420,7 @@ class СервисProvider:
                 f"status={item.get('status')}, error_code={item.get('error_code')}"
                 for item in sub_assets if isinstance(item, dict)
             ]
-            raise СервисError(
+            raise VivagoError(
                 "У задачи пока нет доступного видео. "
                 f"Статус задачи: {record.get('status', 'unknown')}; "
                 f"подзадачи: {'; '.join(diagnostics)[:500]}"
@@ -441,7 +441,7 @@ class СервисProvider:
             or self._find_video_url(download, record, sub_assets, ready)
         )
         if not url:
-            raise СервисError(
+            raise VivagoError(
                 "Задача готова, но ссылка не найдена ни в одном поле ответа Сервис. "
                 f"Ответ download: {str(download)[:700]} "
                 f"Ответ status: {str(record)[:500]}"
@@ -456,9 +456,9 @@ class СервисProvider:
             )
             response.raise_for_status()
         except httpx.HTTPError as e:
-            raise СервисError(f"Не удалось скачать готовое видео: {e}")
+            raise VivagoError(f"Не удалось скачать готовое видео: {e}")
         if not response.content:
-            raise СервисError("Сервис вернул пустой видеофайл.")
+            raise VivagoError("Сервис вернул пустой видеофайл.")
         return response.content
 
     async def generate_video(
@@ -480,39 +480,39 @@ class СервисProvider:
         audios = audios or []
 
         if model_id not in self.MODELS:
-            raise СервисError("Неизвестная модель Seedance.")
+            raise VivagoError("Неизвестная модель Seedance.")
         if mode not in ("text_to_video", "reference", "keyframes", "edit", "extend"):
-            raise СервисError("Неизвестный режим генерации.")
+            raise VivagoError("Неизвестный режим генерации.")
         if not prompt.strip():
-            raise СервисError("Промпт не может быть пустым.")
+            raise VivagoError("Промпт не может быть пустым.")
         if not 4 <= duration <= 15:
-            raise СервисError("Seedance 2.0 поддерживает длительность 4–15 секунд.")
+            raise VivagoError("Seedance 2.0 поддерживает длительность 4–15 секунд.")
 
         model = self.MODELS[model_id]
         if resolution not in model["max_resolution"]:
-            raise СервисError(
+            raise VivagoError(
                 "Для выбранной модели недоступно это качество. "
                 + ("Seedance 2.0 mini поддерживает максимум 720p." if model_id.endswith("_mini") else "")
             )
 
         if len(images) > 9 or len(videos) > 3 or len(audios) > 3:
-            raise СервисError("Лимиты: до 9 изображений, 3 видео и 3 аудио.")
+            raise VivagoError("Лимиты: до 9 изображений, 3 видео и 3 аудио.")
         if mode == "text_to_video" and (images or videos or audios):
-            raise СервисError("Режим Text-to-Video не принимает вложения. Убери изображения, видео и аудио.")
+            raise VivagoError("Режим Text-to-Video не принимает вложения. Убери изображения, видео и аудио.")
         if mode == "keyframes" and (not 1 <= len(images) <= 2 or videos or audios):
-            raise СервисError("Режим keyframes требует 1–2 изображения и не принимает видео/аудио.")
+            raise VivagoError("Режим keyframes требует 1–2 изображения и не принимает видео/аудио.")
         if mode in ("edit", "extend") and (not 1 <= len(videos) <= 3 or images or audios):
-            raise СервисError(f"Режим {mode} требует 1–3 видео и не принимает другие референсы.")
+            raise VivagoError(f"Режим {mode} требует 1–3 видео и не принимает другие референсы.")
         if mode == "reference" and audios and not (images or videos):
-            raise СервисError("Для аудио-референсов нужно добавить хотя бы одно изображение или видео.")
+            raise VivagoError("Для аудио-референсов нужно добавить хотя бы одно изображение или видео.")
 
         all_files = [(x, "image") for x in images] + [(x, "video") for x in videos] + [(x, "audio") for x in audios]
         for attachment, media_type in all_files:
             if attachment.size > 20 * 1024 * 1024:
-                raise СервисError(f"{attachment.filename}: максимальный размер одного файла — 20 МБ.")
+                raise VivagoError(f"{attachment.filename}: максимальный размер одного файла — 20 МБ.")
             content_type = attachment.content_type or ""
             if not content_type.startswith(media_type + "/"):
-                raise СервисError(f"{attachment.filename}: ожидается файл типа {media_type}.")
+                raise VivagoError(f"{attachment.filename}: ожидается файл типа {media_type}.")
 
         uploaded = {"image": [], "video": [], "audio": []}
         for attachment, media_type in all_files:
@@ -554,7 +554,7 @@ class СервисProvider:
         data = self._unwrap(generated)
         task_id = data.get("task_id") or generated.get("task_id")
         if not task_id:
-            raise СервисError(f"Сервис не вернул task_id: {str(generated)[:700]}")
+            raise VivagoError(f"Сервис не вернул task_id: {str(generated)[:700]}")
 
         if on_status:
             await on_status("Запрос принят Сервис. Ожидаем генерацию…")
@@ -615,7 +615,7 @@ class СервисProvider:
                     asset = ready[0]
                     media = asset.get("media")
                     media_keys = ", ".join(sorted(media.keys())) if isinstance(media, dict) else type(media).__name__
-                    raise СервисError(
+                    raise VivagoError(
                         "Задача завершилась, но ссылка не найдена ни в одном поле ответа Сервис. "
                         f"\\nДиагностика: {asset_diagnostic}"
                         f"\\ncontent_id: {str(content_id)[:120]}"
@@ -632,15 +632,15 @@ class СервисProvider:
                     )
                     file_response.raise_for_status()
                 except httpx.HTTPError as e:
-                    raise СервисError(f"Не удалось скачать готовое видео: {e}")
+                    raise VivagoError(f"Не удалось скачать готовое видео: {e}")
                 if not file_response.content:
-                    raise СервисError("Сервис вернул пустой видеофайл.")
+                    raise VivagoError("Сервис вернул пустой видеофайл.")
                 return file_response.content
 
             if status in ("3", "failed", "rejected", "moderated"):
                 details = self._task_error_details(record)
-                raise СервисError(
+                raise VivagoError(
                     f"Сервис завершил задачу со статусом «{status}». {details}"
                 )
 
-        raise СервисError(f"Истекло ожидание Сервис (10 минут). ID задачи: {task_id}")
+        raise VivagoError(f"Истекло ожидание Сервис (10 минут). ID задачи: {task_id}")
