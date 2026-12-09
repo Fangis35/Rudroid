@@ -8,13 +8,14 @@ from urllib.parse import urlparse
 import httpx
 
 
-class VivagoError(Exception):
+class СервисError(Exception):
     pass
 
 
-class VivagoProvider:
+class СервисProvider:
     BASE_URL = "https://dev.vivago.ai"
     IMAGE_PREFIX = "https://vivago-storage.hidreamai.net/image/"
+    MEDIA_PREFIX = "https://vivago-media.hidreamai.net/"
     MODELS = {
         "seedance_2.0": {
             "module": "video_diffusion_seedance",
@@ -29,7 +30,7 @@ class VivagoProvider:
     }
 
     def __init__(self):
-        self.refresh_token = os.getenv("VIVAGO_REFRESH_TOKEN", "").strip()
+        self.refresh_token = os.getenv("токен сервиса", "").strip()
         self.client = None
         self._session_ready = False
 
@@ -103,7 +104,7 @@ class VivagoProvider:
                 details.append(part)
 
         if not details:
-            details.append("Vivago не передал описание причины в ответе status.")
+            details.append("Сервис не передал описание причины в ответе status.")
         return " | ".join(details)[:1200]
 
     async def _ensure_session(self):
@@ -111,7 +112,7 @@ class VivagoProvider:
             return
 
         if not self.refresh_token:
-            raise VivagoError("Не задан VIVAGO_REFRESH_TOKEN в переменных окружения хостинга.")
+            raise СервисError("Не задан токен сервиса в переменных окружения хостинга.")
 
         client = await self._get_client()
         try:
@@ -120,25 +121,25 @@ class VivagoProvider:
                 headers={"Refresh-Token": self.refresh_token},
             )
         except httpx.HTTPError as e:
-            raise VivagoError(f"Не удалось обновить сессию Vivago: {e}")
+            raise СервисError(f"Не удалось обновить сессию Сервис: {e}")
 
         if response.is_error:
-            raise VivagoError(
-                f"Vivago не принял refresh token (HTTP {response.status_code}). "
-                "Проверь переменную VIVAGO_REFRESH_TOKEN; сам токен не отправляй в чат."
+            raise СервисError(
+                f"Сервис не принял refresh token (HTTP {response.status_code}). "
+                "Проверь переменную токен сервиса; сам токен не отправляй в чат."
             )
 
         try:
             body = response.json()
         except ValueError:
-            raise VivagoError(
-                "Vivago вернул неожиданный ответ при обновлении сессии. "
+            raise СервисError(
+                "Сервис вернул неожиданный ответ при обновлении сессии. "
                 f"HTTP {response.status_code}, тип ответа: {response.headers.get('content-type', 'unknown')}."
             )
 
         if isinstance(body, dict) and body.get("code") not in (None, 0, 200, "0", "200"):
             message = body.get("message") or body.get("msg") or "ошибка авторизации"
-            raise VivagoError(f"Vivago отклонил обновление сессии: {str(message)[:400]}")
+            raise СервисError(f"Сервис отклонил обновление сессии: {str(message)[:400]}")
 
         self._session_ready = True
 
@@ -149,29 +150,29 @@ class VivagoProvider:
         try:
             response = await client.request(method, path, **kwargs)
         except httpx.HTTPError as e:
-            raise VivagoError(f"Ошибка соединения с Vivago: {e}")
+            raise СервисError(f"Ошибка соединения с сервисом: {e}")
 
         if response.status_code == 401:
             self._session_ready = False
-            raise VivagoError(
-                "Сессия Vivago истекла или не обновилась (HTTP 401). "
+            raise СервисError(
+                "Сессия Сервис истекла или не обновилась (HTTP 401). "
                 "Проверь refresh token в ENV."
             )
 
         if response.is_error:
             detail = response.text[:900]
-            raise VivagoError(f"Vivago HTTP {response.status_code}: {detail}")
+            raise СервисError(f"HTTP-ошибка сервиса {response.status_code}: {detail}")
 
         try:
             body = response.json()
         except ValueError:
-            raise VivagoError(
-                f"Vivago вернул не JSON для {path}: {response.text[:300]}"
+            raise СервисError(
+                f"Сервис вернул не JSON для {path}: {response.text[:300]}"
             )
 
         if isinstance(body, dict) and body.get("code") not in (None, 0, 200, "0", "200"):
             message = body.get("message") or body.get("msg") or str(body.get("code"))
-            raise VivagoError(f"Vivago API: {str(message)[:700]}")
+            raise СервисError(f"Ошибка API сервиса: {str(message)[:700]}")
 
         return body
 
@@ -185,8 +186,8 @@ class VivagoProvider:
         data = self._unwrap(body)
         url = data.get("result") or body.get("result")
         if not isinstance(url, str) or not url.startswith("https://"):
-            raise VivagoError(
-                "Токен принят, но Vivago не выдал URL загрузки. "
+            raise СервисError(
+                "Токен принят, но Сервис не выдал URL загрузки. "
                 f"Ответ: {str(body)[:500]}"
             )
         return True
@@ -194,7 +195,7 @@ class VivagoProvider:
     async def _upload(self, attachment, media_type):
         content = await attachment.read()
         if not content:
-            raise VivagoError(f"Файл {attachment.filename} пустой.")
+            raise СервисError(f"Файл {attachment.filename} пустой.")
 
         suffix = Path(attachment.filename).suffix.lower()
         if not suffix:
@@ -220,8 +221,8 @@ class VivagoProvider:
         credential_data = self._unwrap(credentials)
         upload_url = credential_data.get("result") or credentials.get("result")
         if not isinstance(upload_url, str) or not upload_url.startswith("https://"):
-            raise VivagoError(
-                "Vivago не вернул URL загрузки файла. "
+            raise СервисError(
+                "Сервис не вернул URL загрузки файла. "
                 f"Ответ credentials: {str(credentials)[:500]}"
             )
 
@@ -234,61 +235,59 @@ class VivagoProvider:
                 timeout=httpx.Timeout(180.0, connect=30.0, read=180.0, write=180.0),
             )
         except httpx.HTTPError as e:
-            raise VivagoError(f"Не удалось загрузить {attachment.filename}: {e}")
+            raise СервисError(f"Не удалось загрузить {attachment.filename}: {e}")
 
         if upload_response.is_error:
-            raise VivagoError(
+            raise СервисError(
                 f"Ошибка загрузки {attachment.filename}: HTTP "
                 f"{upload_response.status_code} {upload_response.text[:300]}"
             )
 
-        # API генерации принимает публичный адрес ассета, а не имя объекта
-        # и не временный signed PUT URL. Vivago web bundle задаёт imagePrefix.
-        if media_type == "image":
-            public_url = self.IMAGE_PREFIX + filename
-            try:
-                # Проверяем публичную доступность до запуска платной генерации.
-                verify_response = await client.get(
-                    public_url,
-                    follow_redirects=True,
-                    timeout=httpx.Timeout(45.0, connect=15.0, read=45.0),
-                )
-            except httpx.HTTPError as e:
-                raise VivagoError(
-                    "Изображение загружено, но не удалось проверить публичную ссылку "
-                    f"(ошибка соединения): {e}"
-                )
+        # Публичные адреса ассетов используют разные CDN-префиксы:
+        # изображения — image/, видео и аудио — media host.
+        public_url = (
+            self.IMAGE_PREFIX + filename
+            if media_type == "image"
+            else self.MEDIA_PREFIX + filename
+        )
+        expected_prefix = {
+            "image": "image/",
+            "video": "video/",
+            "audio": "audio/",
+        }[media_type]
+        try:
+            verify_response = await client.get(
+                public_url,
+                follow_redirects=True,
+                timeout=httpx.Timeout(90.0, connect=20.0, read=90.0),
+            )
+        except httpx.HTTPError as e:
+            raise СервисError(
+                f"Файл загружен, но публичная ссылка не прошла проверку "
+                f"(ошибка соединения: {type(e).__name__}). Генерация не запускалась."
+            )
 
-            verify_status = verify_response.status_code
-            verify_type = verify_response.headers.get("content-type", "не указан")
-            verify_size = len(verify_response.content)
+        verify_status = verify_response.status_code
+        verify_type = verify_response.headers.get("content-type", "").lower()
+        verify_size = len(verify_response.content)
+        expected_type = f"{media_type}/"
+        accepted_generic = verify_type.startswith(("application/octet-stream", "binary/octet-stream"))
 
-            if verify_response.is_error:
-                raise VivagoError(
-                    "Изображение загружено, но публичная ссылка Vivago недоступна. "
-                    f"Проверка GET вернула HTTP {verify_status}; "
-                    f"Content-Type: {verify_type}; размер ответа: {verify_size} байт. "
-                    "Генерация не запускалась, кредиты не должны списываться."
-                )
+        if verify_response.is_error or not verify_size:
+            raise СервисError(
+                f"Файл {attachment.filename} загружен, но ссылка недоступна "
+                f"(HTTP {verify_status}, тип {verify_type or 'не указан'}, "
+                f"{verify_size} байт). Генерация не запускалась."
+            )
 
-            if not verify_type.lower().startswith("image/"):
-                raise VivagoError(
-                    "Vivago вернул по адресу изображения не картинку. "
-                    f"HTTP {verify_status}; Content-Type: {verify_type}; "
-                    f"размер ответа: {verify_size} байт. "
-                    "Генерация остановлена до отправки запроса."
-                )
+        if not (verify_type.startswith(expected_type) or accepted_generic):
+            raise СервисError(
+                f"Файл {attachment.filename} вернулся с неподходящим типом "
+                f"({verify_type or 'не указан'}; ожидался {expected_prefix}). "
+                "Генерация остановлена до отправки запроса."
+            )
 
-            if verify_size == 0:
-                raise VivagoError(
-                    "Публичная ссылка Vivago ответила пустым файлом "
-                    f"(HTTP {verify_status}, Content-Type: {verify_type}). "
-                    "Генерация остановлена до отправки запроса."
-                )
-
-            return public_url
-
-        return filename
+        return public_url
 
     @staticmethod
     def _generation_diagnostics(record, task_id):
@@ -320,7 +319,7 @@ class VivagoProvider:
     async def get_task_status(self, task_id):
         task_id = str(task_id).strip()
         if not task_id:
-            raise VivagoError("Не указан ID задачи Vivago.")
+            raise СервисError("Не указан ID задачи.")
 
         body = await self._api(
             "POST",
@@ -334,14 +333,14 @@ class VivagoProvider:
             records = status_data if isinstance(status_data, list) else []
 
         if not records or not isinstance(records[0], dict):
-            raise VivagoError(
-                f"Vivago не нашёл задачу {task_id}. Ответ: {str(body)[:700]}"
+            raise СервисError(
+                f"Сервис не нашёл задачу {task_id}. Ответ: {str(body)[:700]}"
             )
         return records[0]
 
     @staticmethod
     def _find_video_url(*sources):
-        """Ищет ссылку на видео во всех вложенных полях ответа Vivago."""
+        """Ищет ссылку на видео во всех вложенных полях ответа Сервис."""
         candidates = []
         seen = set()
         url_pattern = re.compile(r"https?://\S+", re.IGNORECASE)
@@ -409,7 +408,7 @@ class VivagoProvider:
             and item.get("content_id")
             and item.get("status") in (1, "1", "approved", "completed", "success")
         ]
-        # Vivago может пометить sub_asset статусом -1, даже когда
+        # Сервис может пометить sub_asset статусом -1, даже когда
         # родительская задача completed и content_id уже выдан.
         if not ready and str(record.get("status", "")).lower() in ("completed", "2"):
             ready = [
@@ -421,7 +420,7 @@ class VivagoProvider:
                 f"status={item.get('status')}, error_code={item.get('error_code')}"
                 for item in sub_assets if isinstance(item, dict)
             ]
-            raise VivagoError(
+            raise СервисError(
                 "У задачи пока нет доступного видео. "
                 f"Статус задачи: {record.get('status', 'unknown')}; "
                 f"подзадачи: {'; '.join(diagnostics)[:500]}"
@@ -442,8 +441,8 @@ class VivagoProvider:
             or self._find_video_url(download, record, sub_assets, ready)
         )
         if not url:
-            raise VivagoError(
-                "Задача готова, но ссылка не найдена ни в одном поле ответа Vivago. "
+            raise СервисError(
+                "Задача готова, но ссылка не найдена ни в одном поле ответа Сервис. "
                 f"Ответ download: {str(download)[:700]} "
                 f"Ответ status: {str(record)[:500]}"
             )
@@ -457,9 +456,9 @@ class VivagoProvider:
             )
             response.raise_for_status()
         except httpx.HTTPError as e:
-            raise VivagoError(f"Не удалось скачать готовое видео: {e}")
+            raise СервисError(f"Не удалось скачать готовое видео: {e}")
         if not response.content:
-            raise VivagoError("Vivago вернул пустой видеофайл.")
+            raise СервисError("Сервис вернул пустой видеофайл.")
         return response.content
 
     async def generate_video(
@@ -481,39 +480,39 @@ class VivagoProvider:
         audios = audios or []
 
         if model_id not in self.MODELS:
-            raise VivagoError("Неизвестная модель Seedance.")
+            raise СервисError("Неизвестная модель Seedance.")
         if mode not in ("text_to_video", "reference", "keyframes", "edit", "extend"):
-            raise VivagoError("Неизвестный режим генерации.")
+            raise СервисError("Неизвестный режим генерации.")
         if not prompt.strip():
-            raise VivagoError("Промпт не может быть пустым.")
+            raise СервисError("Промпт не может быть пустым.")
         if not 4 <= duration <= 15:
-            raise VivagoError("Seedance 2.0 поддерживает длительность 4–15 секунд.")
+            raise СервисError("Seedance 2.0 поддерживает длительность 4–15 секунд.")
 
         model = self.MODELS[model_id]
         if resolution not in model["max_resolution"]:
-            raise VivagoError(
+            raise СервисError(
                 "Для выбранной модели недоступно это качество. "
                 + ("Seedance 2.0 mini поддерживает максимум 720p." if model_id.endswith("_mini") else "")
             )
 
         if len(images) > 9 or len(videos) > 3 or len(audios) > 3:
-            raise VivagoError("Лимиты: до 9 изображений, 3 видео и 3 аудио.")
+            raise СервисError("Лимиты: до 9 изображений, 3 видео и 3 аудио.")
         if mode == "text_to_video" and (images or videos or audios):
-            raise VivagoError("Режим Text-to-Video не принимает вложения. Убери изображения, видео и аудио.")
+            raise СервисError("Режим Text-to-Video не принимает вложения. Убери изображения, видео и аудио.")
         if mode == "keyframes" and (not 1 <= len(images) <= 2 or videos or audios):
-            raise VivagoError("Режим keyframes требует 1–2 изображения и не принимает видео/аудио.")
+            raise СервисError("Режим keyframes требует 1–2 изображения и не принимает видео/аудио.")
         if mode in ("edit", "extend") and (not 1 <= len(videos) <= 3 or images or audios):
-            raise VivagoError(f"Режим {mode} требует 1–3 видео и не принимает другие референсы.")
+            raise СервисError(f"Режим {mode} требует 1–3 видео и не принимает другие референсы.")
         if mode == "reference" and audios and not (images or videos):
-            raise VivagoError("Для аудио-референсов нужно добавить хотя бы одно изображение или видео.")
+            raise СервисError("Для аудио-референсов нужно добавить хотя бы одно изображение или видео.")
 
         all_files = [(x, "image") for x in images] + [(x, "video") for x in videos] + [(x, "audio") for x in audios]
         for attachment, media_type in all_files:
             if attachment.size > 20 * 1024 * 1024:
-                raise VivagoError(f"{attachment.filename}: максимальный размер одного файла — 20 МБ.")
+                raise СервисError(f"{attachment.filename}: максимальный размер одного файла — 20 МБ.")
             content_type = attachment.content_type or ""
             if not content_type.startswith(media_type + "/"):
-                raise VivagoError(f"{attachment.filename}: ожидается файл типа {media_type}.")
+                raise СервисError(f"{attachment.filename}: ожидается файл типа {media_type}.")
 
         uploaded = {"image": [], "video": [], "audio": []}
         for attachment, media_type in all_files:
@@ -555,10 +554,10 @@ class VivagoProvider:
         data = self._unwrap(generated)
         task_id = data.get("task_id") or generated.get("task_id")
         if not task_id:
-            raise VivagoError(f"Vivago не вернул task_id: {str(generated)[:700]}")
+            raise СервисError(f"Сервис не вернул task_id: {str(generated)[:700]}")
 
         if on_status:
-            await on_status("Запрос принят Vivago. Ожидаем генерацию…")
+            await on_status("Запрос принят Сервис. Ожидаем генерацию…")
 
         deadline = asyncio.get_running_loop().time() + 600
         last_status = None
@@ -580,7 +579,7 @@ class VivagoProvider:
             if status != last_status:
                 if on_status:
                     diagnostic = self._generation_diagnostics(record, task_id)
-                    await on_status(f"Статус Vivago: {status}\\n{diagnostic}")
+                    await on_status(f"Статус сервисом: {status}\\n{diagnostic}")
                 last_status = status
 
             sub_assets = record.get("sub_assets") or []
@@ -616,8 +615,8 @@ class VivagoProvider:
                     asset = ready[0]
                     media = asset.get("media")
                     media_keys = ", ".join(sorted(media.keys())) if isinstance(media, dict) else type(media).__name__
-                    raise VivagoError(
-                        "Задача завершилась, но ссылка не найдена ни в одном поле ответа Vivago. "
+                    raise СервисError(
+                        "Задача завершилась, но ссылка не найдена ни в одном поле ответа Сервис. "
                         f"\\nДиагностика: {asset_diagnostic}"
                         f"\\ncontent_id: {str(content_id)[:120]}"
                         f"\\nmedia: {media_keys}"
@@ -633,15 +632,15 @@ class VivagoProvider:
                     )
                     file_response.raise_for_status()
                 except httpx.HTTPError as e:
-                    raise VivagoError(f"Не удалось скачать готовое видео: {e}")
+                    raise СервисError(f"Не удалось скачать готовое видео: {e}")
                 if not file_response.content:
-                    raise VivagoError("Vivago вернул пустой видеофайл.")
+                    raise СервисError("Сервис вернул пустой видеофайл.")
                 return file_response.content
 
             if status in ("3", "failed", "rejected", "moderated"):
                 details = self._task_error_details(record)
-                raise VivagoError(
-                    f"Vivago завершил задачу со статусом «{status}». {details}"
+                raise СервисError(
+                    f"Сервис завершил задачу со статусом «{status}». {details}"
                 )
 
-        raise VivagoError(f"Истекло ожидание Vivago (10 минут). ID задачи: {task_id}")
+        raise СервисError(f"Истекло ожидание Сервис (10 минут). ID задачи: {task_id}")
