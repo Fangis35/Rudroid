@@ -297,7 +297,7 @@ class VivagoProvider:
         """Ищет ссылку на видео во всех вложенных полях ответа Vivago."""
         candidates = []
         seen = set()
-        url_pattern = re.compile(r"https?://\\S+", re.IGNORECASE)
+        url_pattern = re.compile(r"https?://\S+", re.IGNORECASE)
         video_ext = (".mp4", ".mov", ".webm", ".m4v", ".mkv")
         image_ext = (".jpg", ".jpeg", ".png", ".webp", ".gif")
 
@@ -339,6 +339,20 @@ class VivagoProvider:
         candidates.sort(key=lambda item: item[0], reverse=True)
         return candidates[0][1]
 
+    @staticmethod
+    def _direct_media_url(*assets):
+        """Берёт прямой URL готового видео из media.main_url."""
+        for asset in assets:
+            if not isinstance(asset, dict):
+                continue
+            media = asset.get("media")
+            if isinstance(media, dict):
+                for key in ("main_url", "mainUrl", "url", "video_url", "videoUrl"):
+                    value = media.get(key)
+                    if isinstance(value, str) and value.startswith("https://"):
+                        return value
+        return None
+
     async def download_completed_video(self, task_id):
         record = await self.get_task_status(task_id)
         sub_assets = record.get("sub_assets") or []
@@ -376,7 +390,10 @@ class VivagoProvider:
                 "product": "agent",
             },
         )
-        url = self._find_video_url(download, record, sub_assets, ready)
+        url = (
+                    self._direct_media_url(*ready)
+                    or self._find_video_url(download, record, sub_assets, ready)
+                )
         if not url:
             raise VivagoError(
                 "Задача готова, но ссылка не найдена ни в одном поле ответа Vivago. "
@@ -543,7 +560,10 @@ class VivagoProvider:
                         "product": "agent",
                     },
                 )
-                url = self._find_video_url(download, record, sub_assets, ready)
+                url = (
+                    self._direct_media_url(*ready)
+                    or self._find_video_url(download, record, sub_assets, ready)
+                )
                 if not url:
                     asset_diagnostic = self._generation_diagnostics(record, task_id)
                     asset = ready[0]
