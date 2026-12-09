@@ -13,9 +13,9 @@ class VivagoError(Exception):
         # Не раскрываем пользователям внутреннее название сервиса,
         # домены инфраструктуры и адреса API в текстах ошибок.
         safe = str(message)
-        safe = re.sub(r"https?://[^\\s\\\"'<>]+", "[скрытый адрес]", safe)
+        safe = re.sub(r"https?://[^\s\"'<>]+", "[скрытый адрес]", safe)
         safe = re.sub(
-            r"vivago|hidreamai|dev\\.vivago\\.ai",
+            r"vivago|hidreamai|dev\.vivago\.ai",
             "внутренний сервис",
             safe,
             flags=re.IGNORECASE,
@@ -23,7 +23,7 @@ class VivagoError(Exception):
         super().__init__(safe)
 
 
-class СервисProvider:
+class VivagoProvider:
     BASE_URL = "https://dev.vivago.ai"
     IMAGE_PREFIX = "https://vivago-storage.hidreamai.net/image/"
     MEDIA_PREFIX = "https://vivago-media.hidreamai.net/"
