@@ -1933,16 +1933,38 @@ async def minimaxh3(
 # -------------------------
 @bot.tree.command(
     name="media_check",
-    description="Проверить авторизацию Сервис генерации без запуска генерации",
+    description="Проверить авторизацию и загрузку файла без запуска генерации",
 )
-async def media_check(interaction: discord.Interaction):
+@app_commands.describe(file="Необязательный файл для проверки загрузки (изображение, видео или аудио)")
+async def media_check(
+    interaction: discord.Interaction,
+    file: discord.Attachment | None = None,
+):
     await interaction.response.defer(ephemeral=True, thinking=True)
     try:
-        await vivago.check_session()
-        await interaction.followup.send(
-            "Авторизация Сервис генерации работает. URL загрузки получен; генерация не запускалась и кредиты не расходовались.",
-            ephemeral=True,
-        )
+        if file is None:
+            await vivago.check_session()
+            message = (
+                "Авторизация Сервис генерации работает. URL загрузки получен; "
+                "файл не загружался, генерация не запускалась и кредиты не расходовались. "
+                "Чтобы проверить саму загрузку, приложи файл к команде /media_check."
+            )
+        else:
+            content_type = file.content_type or ""
+            if content_type.startswith("image/"):
+                media_type = "image"
+            elif content_type.startswith("video/"):
+                media_type = "video"
+            elif content_type.startswith("audio/"):
+                media_type = "audio"
+            else:
+                raise VivagoError("Для проверки приложи изображение, видео или аудио.")
+            await vivago._upload(file, media_type)
+            message = (
+                f"Загрузка файла ({media_type}) и проверка публичной ссылки прошли успешно. "
+                "Генерация не запускалась, кредиты на генерацию не расходовались."
+            )
+        await interaction.followup.send(message, ephemeral=True)
     except VivagoError as e:
         await interaction.followup.send(
             f"Проверка Сервис генерации не пройдена: {str(e)[:1200]}",
