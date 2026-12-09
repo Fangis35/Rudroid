@@ -2035,6 +2035,11 @@ async def run_vivago_seedance(
             attachments=[],
         )
         await interaction.followup.send(file=video_file)
+        await send_long_text(
+            interaction,
+            prompt,
+            prefix="**Использованный промпт:**\\n",
+        )
         if last_diagnostic:
             await interaction.followup.send(
                 "**Диагностика завершённой генерации**\\n"
