@@ -735,7 +735,7 @@ async def video(interaction: discord.Interaction, prompt: str):
         )
 
         video_bytes = await download_video_url(video_url)
-await interaction.followup.send(
+        await interaction.followup.send(
             content="Видео готово!",
             file=discord.File(
                 io.BytesIO(video_bytes),
@@ -775,7 +775,7 @@ async def videomini(interaction: discord.Interaction, prompt: str):
         )
 
         video_bytes = await download_video_url(video_url)
-await interaction.followup.send(
+        await interaction.followup.send(
             content="Seedance 2.0 Mini — видео готово!",
             file=discord.File(
                 io.BytesIO(video_bytes),
@@ -861,7 +861,7 @@ async def grokvideo(
 
         if not video_bytes:
             raise GrokError("Провайдер вернул пустой видеофайл.")
-video_file = discord.File(
+        video_file = discord.File(
             io.BytesIO(video_bytes),
             filename="grok_imagine.mp4"
         )
@@ -958,7 +958,7 @@ async def sd25_command(
 
         if not video_bytes:
             raise Seedance25Error("Провайдер вернул пустой видеофайл.")
-video_file = discord.File(
+        video_file = discord.File(
             io.BytesIO(video_bytes),
             filename="seedance25.mp4"
         )
@@ -1564,7 +1564,7 @@ async def minimax_command(
 
         if not video_bytes:
             raise MiniMaxError("Скачанное видео пустое.")
-video_file = discord.File(
+        video_file = discord.File(
             io.BytesIO(video_bytes),
             filename="minimax_h3.mp4"
         )
@@ -1731,7 +1731,7 @@ async def run_otari_video(
 
         if not video_bytes:
             raise OtariError("Otari вернул пустое видео.")
-video_file = discord.File(
+        video_file = discord.File(
             io.BytesIO(video_bytes),
             filename="otari_minimax_h3.mp4"
         )
