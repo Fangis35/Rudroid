@@ -242,6 +242,33 @@ class VivagoProvider:
 
         return filename
 
+    @staticmethod
+    def _generation_diagnostics(record, task_id):
+        lines = [
+            f"ID задачи: `{task_id}`",
+            f"Статус: `{record.get('status', 'unknown')}`",
+            f"Поля ответа: {', '.join(sorted(record.keys()))[:350]}",
+        ]
+        progress = record.get("progress")
+        if isinstance(progress, (int, float)):
+            lines.append(f"Прогресс: {progress}")
+
+        assets = record.get("sub_assets") or []
+        lines.append(f"Количество sub_assets: {len(assets)}")
+        for index, asset in enumerate(assets[:3], start=1):
+            if not isinstance(asset, dict):
+                lines.append(f"Файл {index}: тип {type(asset).__name__}")
+                continue
+            lines.append(
+                f"Файл {index}: status={asset.get('status')}, "
+                f"error_code={asset.get('error_code')}, "
+                f"content_id={'есть' if asset.get('content_id') else 'нет'}, "
+                f"media_type={type(asset.get('media')).__name__}, "
+                f"media_keys={','.join(sorted(asset.get('media', {}).keys()))[:180] if isinstance(asset.get('media'), dict) else '-'}, "
+                f"task_completion_type={type(asset.get('task_completion')).__name__}"
+            )
+        return "\\n".join(lines)[:1000]
+
     async def get_task_status(self, task_id):
         task_id = str(task_id).strip()
         if not task_id:
@@ -444,8 +471,10 @@ class VivagoProvider:
 
             record = records[0] if records and isinstance(records[0], dict) else {}
             status = str(record.get("status", "generating")).lower()
-            if status != last_status and on_status:
-                await on_status(f"Статус Vivago: {status}")
+            if status != last_status:
+                if on_status:
+                    diagnostic = self._generation_diagnostics(record, task_id)
+                    await on_status(f"Статус Vivago: {status}\\n{diagnostic}")
                 last_status = status
 
             sub_assets = record.get("sub_assets") or []
@@ -481,9 +510,16 @@ class VivagoProvider:
                     or download.get("download_url")
                 )
                 if not isinstance(url, str) or not url.startswith("http"):
+                    asset_diagnostic = self._generation_diagnostics(record, task_id)
+                    asset = ready[0]
+                    media = asset.get("media")
+                    media_keys = ", ".join(sorted(media.keys())) if isinstance(media, dict) else type(media).__name__
                     raise VivagoError(
                         "Задача завершилась, но Vivago не вернул ссылку скачивания. "
-                        f"Ответ: {str(download)[:700]}"
+                        f"\\nДиагностика: {asset_diagnostic}"
+                        f"\\ncontent_id: {str(content_id)[:120]}"
+                        f"\\nmedia: {media_keys}"
+                        f"\\nОтвет download: {str(download)[:500]}"
                     )
                 client = await self._get_client()
                 try:
