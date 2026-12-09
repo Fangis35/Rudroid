@@ -386,7 +386,7 @@ class VivagoProvider:
                 f"media_keys={','.join(sorted(asset.get('media', {}).keys()))[:180] if isinstance(asset.get('media'), dict) else '-'}, "
                 f"task_completion_type={type(asset.get('task_completion')).__name__}"
             )
-        return "\\n".join(lines)[:1000]
+        return "\n".join(lines)[:1000]
 
     async def get_task_status(self, task_id):
         task_id = str(task_id).strip()
@@ -663,7 +663,7 @@ class VivagoProvider:
             if on_status:
                 diagnostic = self._generation_diagnostics(record, task_id)
                 await on_status(
-                    f"Статус сервисом: {status}\\n{diagnostic}",
+                    f"Статус сервисом: {status}\n{diagnostic}",
                     record.get("progress"),
                 )
             last_status = status
