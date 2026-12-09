@@ -391,9 +391,9 @@ class VivagoProvider:
             },
         )
         url = (
-                    self._direct_media_url(*ready)
-                    or self._find_video_url(download, record, sub_assets, ready)
-                )
+            self._direct_media_url(*ready)
+            or self._find_video_url(download, record, sub_assets, ready)
+        )
         if not url:
             raise VivagoError(
                 "Задача готова, но ссылка не найдена ни в одном поле ответа Vivago. "
