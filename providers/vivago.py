@@ -191,7 +191,7 @@ class VivagoProvider:
         filename = f"vivago_session_check_{uuid.uuid4().hex}.jpg"
         body = await self._api(
             "GET",
-            "/prod-api/user/google_key/hidreamai-media",
+            "/prod-api/user/google_key/hidreamai-image",
             params={"filename": filename, "content_type": "image/jpeg"},
         )
         data = self._unwrap(body)
@@ -223,9 +223,12 @@ class VivagoProvider:
             "audio": "audio/mpeg",
         }[media_type]
 
+        # Vivago выдаёт изображениям отдельный GCS bucket.
+        # Для видео и аудио используется hidreamai-media.
+        storage_bucket = "hidreamai-image" if media_type == "image" else "hidreamai-media"
         credentials = await self._api(
             "GET",
-            f"/prod-api/user/google_key/hidreamai-media",
+            f"/prod-api/user/google_key/{storage_bucket}",
             params={"filename": filename, "content_type": content_type},
         )
 
