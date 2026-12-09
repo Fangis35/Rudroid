@@ -129,6 +129,22 @@ class VivagoProvider:
 
         return body
 
+    async def check_session(self):
+        filename = f"vivago_session_check_{uuid.uuid4().hex}.jpg"
+        body = await self._api(
+            "GET",
+            "/prod-api/user/google_key/hidreamai-media",
+            params={"filename": filename, "content_type": "image/jpeg"},
+        )
+        data = self._unwrap(body)
+        url = data.get("result") or body.get("result")
+        if not isinstance(url, str) or not url.startswith("https://"):
+            raise VivagoError(
+                "Токен принят, но Vivago не выдал URL загрузки. "
+                f"Ответ: {str(body)[:500]}"
+            )
+        return True
+
     async def _upload(self, attachment, media_type):
         content = await attachment.read()
         if not content:
