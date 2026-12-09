@@ -2005,11 +2005,16 @@ async def run_vivago_seedance(
     )
 
     last_diagnostic = ""
+    model_label = {
+        "seedance_2.0": "Seedance 2.0",
+        "seedance_2.0_mini": "Seedance 2.0 mini",
+        "seedance_2.5": "Seedance 2.5",
+    }.get(model, "Seedance")
 
     async def update_status(message):
         nonlocal last_diagnostic
         last_diagnostic = str(message or "")
-        await progress_message.edit(content=f"**Seedance 2.0**\\n{last_diagnostic[:1700]}")
+        await progress_message.edit(content=f"**{model_label}**\\n{last_diagnostic[:1700]}")
 
     try:
         video_bytes = await vivago.generate_video(
@@ -2031,7 +2036,7 @@ async def run_vivago_seedance(
             filename="generated_video.mp4",
         )
         await progress_message.edit(
-            content="**Seedance 2.0 — видео готово!**",
+            content=f"**{model_label} — видео готово!**",
             attachments=[],
         )
         await interaction.followup.send(file=video_file)
