@@ -1,0 +1,353 @@
+import os
+import uuid
+import asyncio
+from pathlib import Path
+from urllib.parse import urlparse
+
+import httpx
+
+
+class VivagoError(Exception):
+    pass
+
+
+class VivagoProvider:
+    BASE_URL = "https://dev.vivago.ai"
+    MODELS = {
+        "seedance_2.0": {
+            "module": "video_diffusion_seedance",
+            "version": "doubao-seedance-2-0-260128",
+            "max_resolution": {"480p", "720p", "1080p", "4k"},
+        },
+        "seedance_2.0_mini": {
+            "module": "video_diffusion_seedance_mini",
+            "version": "doubao-seedance-2-0-mini-260615",
+            "max_resolution": {"480p", "720p"},
+        },
+    }
+
+    def __init__(self):
+        self.refresh_token = os.getenv("VIVAGO_REFRESH_TOKEN", "").strip()
+        self.client = None
+        self._session_ready = False
+
+    async def _get_client(self):
+        if self.client is None:
+            self.client = httpx.AsyncClient(
+                base_url=self.BASE_URL,
+                timeout=httpx.Timeout(90.0, connect=25.0, read=90.0, write=90.0),
+                follow_redirects=True,
+                headers={
+                    "Origin": self.BASE_URL,
+                    "Referer": self.BASE_URL + "/lens-studio",
+                    "Accept": "application/json, text/plain, */*",
+                    "User-Agent": "Mozilla/5.0 (Linux; Android 16) AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36",
+                },
+            )
+        return self.client
+
+    async def close(self):
+        if self.client is not None:
+            await self.client.aclose()
+            self.client = None
+            self._session_ready = False
+
+    @staticmethod
+    def _unwrap(data):
+        if isinstance(data, dict):
+            if isinstance(data.get("data"), dict):
+                return data["data"]
+            return data
+        return {}
+
+    async def _ensure_session(self):
+        if self._session_ready:
+            return
+
+        if not self.refresh_token:
+            raise VivagoError("Не задан VIVAGO_REFRESH_TOKEN в переменных окружения хостинга.")
+
+        client = await self._get_client()
+        try:
+            response = await client.get(
+                "/prod-api/user/apikey2token",
+                headers={"Refresh-Token": self.refresh_token},
+            )
+        except httpx.HTTPError as e:
+            raise VivagoError(f"Не удалось обновить сессию Vivago: {e}")
+
+        if response.is_error:
+            raise VivagoError(
+                f"Vivago не принял refresh token (HTTP {response.status_code}). "
+                "Проверь переменную VIVAGO_REFRESH_TOKEN; сам токен не отправляй в чат."
+            )
+
+        try:
+            body = response.json()
+        except ValueError:
+            raise VivagoError(
+                "Vivago вернул неожиданный ответ при обновлении сессии. "
+                f"HTTP {response.status_code}, тип ответа: {response.headers.get('content-type', 'unknown')}."
+            )
+
+        if isinstance(body, dict) and body.get("code") not in (None, 0, 200, "0", "200"):
+            message = body.get("message") or body.get("msg") or "ошибка авторизации"
+            raise VivagoError(f"Vivago отклонил обновление сессии: {str(message)[:400]}")
+
+        self._session_ready = True
+
+    async def _api(self, method, path, **kwargs):
+        await self._ensure_session()
+        client = await self._get_client()
+
+        try:
+            response = await client.request(method, path, **kwargs)
+        except httpx.HTTPError as e:
+            raise VivagoError(f"Ошибка соединения с Vivago: {e}")
+
+        if response.status_code == 401:
+            self._session_ready = False
+            raise VivagoError(
+                "Сессия Vivago истекла или не обновилась (HTTP 401). "
+                "Проверь refresh token в ENV."
+            )
+
+        if response.is_error:
+            detail = response.text[:900]
+            raise VivagoError(f"Vivago HTTP {response.status_code}: {detail}")
+
+        try:
+            body = response.json()
+        except ValueError:
+            raise VivagoError(
+                f"Vivago вернул не JSON для {path}: {response.text[:300]}"
+            )
+
+        if isinstance(body, dict) and body.get("code") not in (None, 0, 200, "0", "200"):
+            message = body.get("message") or body.get("msg") or str(body.get("code"))
+            raise VivagoError(f"Vivago API: {str(message)[:700]}")
+
+        return body
+
+    async def _upload(self, attachment, media_type):
+        content = await attachment.read()
+        if not content:
+            raise VivagoError(f"Файл {attachment.filename} пустой.")
+
+        suffix = Path(attachment.filename).suffix.lower()
+        if not suffix:
+            suffix = {
+                "image": ".jpg",
+                "video": ".mp4",
+                "audio": ".mp3",
+            }[media_type]
+
+        filename = f"vivago_{uuid.uuid4().hex}{suffix}"
+        content_type = attachment.content_type or {
+            "image": "image/jpeg",
+            "video": "video/mp4",
+            "audio": "audio/mpeg",
+        }[media_type]
+
+        credentials = await self._api(
+            "GET",
+            f"/prod-api/user/google_key/hidreamai-media",
+            params={"filename": filename, "content_type": content_type},
+        )
+
+        credential_data = self._unwrap(credentials)
+        upload_url = credential_data.get("result") or credentials.get("result")
+        if not isinstance(upload_url, str) or not upload_url.startswith("https://"):
+            raise VivagoError(
+                "Vivago не вернул URL загрузки файла. "
+                f"Ответ credentials: {str(credentials)[:500]}"
+            )
+
+        client = await self._get_client()
+        try:
+            upload_response = await client.put(
+                upload_url,
+                content=content,
+                headers={"Content-Type": content_type},
+                timeout=httpx.Timeout(180.0, connect=30.0, read=180.0, write=180.0),
+            )
+        except httpx.HTTPError as e:
+            raise VivagoError(f"Не удалось загрузить {attachment.filename}: {e}")
+
+        if upload_response.is_error:
+            raise VivagoError(
+                f"Ошибка загрузки {attachment.filename}: HTTP "
+                f"{upload_response.status_code} {upload_response.text[:300]}"
+            )
+
+        return filename
+
+    async def generate_video(
+        self,
+        prompt,
+        model_id,
+        mode,
+        duration,
+        resolution,
+        aspect_ratio,
+        generate_audio,
+        images=None,
+        videos=None,
+        audios=None,
+        on_status=None,
+    ):
+        images = images or []
+        videos = videos or []
+        audios = audios or []
+
+        if model_id not in self.MODELS:
+            raise VivagoError("Неизвестная модель Seedance.")
+        if mode not in ("reference", "keyframes", "edit", "extend"):
+            raise VivagoError("Неизвестный режим генерации.")
+        if not prompt.strip():
+            raise VivagoError("Промпт не может быть пустым.")
+        if not 4 <= duration <= 15:
+            raise VivagoError("Seedance 2.0 поддерживает длительность 4–15 секунд.")
+
+        model = self.MODELS[model_id]
+        if resolution not in model["max_resolution"]:
+            raise VivagoError(
+                "Для выбранной модели недоступно это качество. "
+                + ("Seedance 2.0 mini поддерживает максимум 720p." if model_id.endswith("_mini") else "")
+            )
+
+        if len(images) > 9 or len(videos) > 3 or len(audios) > 3:
+            raise VivagoError("Лимиты: до 9 изображений, 3 видео и 3 аудио.")
+        if mode == "keyframes" and (not 1 <= len(images) <= 2 or videos or audios):
+            raise VivagoError("Режим keyframes требует 1–2 изображения и не принимает видео/аудио.")
+        if mode in ("edit", "extend") and (not 1 <= len(videos) <= 3 or images or audios):
+            raise VivagoError(f"Режим {mode} требует 1–3 видео и не принимает другие референсы.")
+        if mode == "reference" and audios and not (images or videos):
+            raise VivagoError("Для аудио-референсов нужно добавить хотя бы одно изображение или видео.")
+
+        all_files = [(x, "image") for x in images] + [(x, "video") for x in videos] + [(x, "audio") for x in audios]
+        for attachment, media_type in all_files:
+            if attachment.size > 20 * 1024 * 1024:
+                raise VivagoError(f"{attachment.filename}: максимальный размер одного файла — 20 МБ.")
+            content_type = attachment.content_type or ""
+            if not content_type.startswith(media_type + "/"):
+                raise VivagoError(f"{attachment.filename}: ожидается файл типа {media_type}.")
+
+        uploaded = {"image": [], "video": [], "audio": []}
+        for attachment, media_type in all_files:
+            uploaded[media_type].append(await self._upload(attachment, media_type))
+
+        custom_params = {"generate_audio": bool(generate_audio)}
+        if mode in ("edit", "extend"):
+            custom_params["omni_reference_task_type"] = mode
+        elif mode == "keyframes":
+            custom_params["is_keyframe"] = True
+
+        payload = {
+            "project_id": None,
+            "creation_type": "video",
+            "refine_enabled": False,
+            "module": model["module"],
+            "version": model["version"],
+            "prompt": prompt.strip(),
+            "images": uploaded["image"],
+            "videos": uploaded["video"],
+            "audios": uploaded["audio"],
+            "template_id": "",
+            "style": "default",
+            "wh_ratio": aspect_ratio,
+            "params": {
+                "mode": resolution,
+                "duration": duration,
+                "batch_size": 1,
+                "custom_params": custom_params,
+            },
+        }
+
+        generated = await self._api(
+            "POST",
+            "/api/agent/v1/studio/generate",
+            json=payload,
+            timeout=httpx.Timeout(120.0, connect=30.0, read=120.0, write=120.0),
+        )
+        data = self._unwrap(generated)
+        task_id = data.get("task_id") or generated.get("task_id")
+        if not task_id:
+            raise VivagoError(f"Vivago не вернул task_id: {str(generated)[:700]}")
+
+        if on_status:
+            await on_status("Запрос принят Vivago. Ожидаем генерацию…")
+
+        deadline = asyncio.get_running_loop().time() + 600
+        last_status = None
+        while asyncio.get_running_loop().time() < deadline:
+            await asyncio.sleep(5)
+            status_body = await self._api(
+                "POST",
+                "/api/agent/v1/studio/status",
+                json={"task_id_list": [task_id]},
+            )
+            status_data = status_body.get("data", status_body)
+            if isinstance(status_data, dict):
+                records = status_data.get("list") or status_data.get("tasks") or []
+            else:
+                records = status_data if isinstance(status_data, list) else []
+
+            record = records[0] if records and isinstance(records[0], dict) else {}
+            status = str(record.get("status", "generating")).lower()
+            if status != last_status and on_status:
+                await on_status(f"Статус Vivago: {status}")
+                last_status = status
+
+            sub_assets = record.get("sub_assets") or []
+            ready = [
+                item for item in sub_assets
+                if isinstance(item, dict)
+                and item.get("content_id")
+                and item.get("status") in (1, "1", "approved", "completed", "success")
+            ]
+            if ready:
+                media = ready[0]
+                content_id = media.get("content_id")
+                download = await self._api(
+                    "GET",
+                    "/api/gw/v2/downloads/media",
+                    params={
+                        "content_id": content_id,
+                        "media_type": "video",
+                        "product": "agent",
+                    },
+                )
+                download_data = self._unwrap(download)
+                url = (
+                    download_data.get("url")
+                    or download_data.get("download_url")
+                    or download_data.get("downloadUrl")
+                    or download.get("url")
+                    or download.get("download_url")
+                )
+                if not isinstance(url, str) or not url.startswith("http"):
+                    raise VivagoError(
+                        "Задача завершилась, но Vivago не вернул ссылку скачивания. "
+                        f"Ответ: {str(download)[:700]}"
+                    )
+                client = await self._get_client()
+                try:
+                    file_response = await client.get(
+                        url,
+                        follow_redirects=True,
+                        timeout=httpx.Timeout(240.0, connect=30.0, read=240.0),
+                    )
+                    file_response.raise_for_status()
+                except httpx.HTTPError as e:
+                    raise VivagoError(f"Не удалось скачать готовое видео: {e}")
+                if not file_response.content:
+                    raise VivagoError("Vivago вернул пустой видеофайл.")
+                return file_response.content
+
+            if status in ("3", "failed", "rejected", "moderated"):
+                raise VivagoError(
+                    f"Vivago завершил задачу с ошибкой. Детали: {str(record)[:800]}"
+                )
+
+        raise VivagoError(f"Истекло ожидание Vivago (10 минут). ID задачи: {task_id}")
