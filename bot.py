@@ -1914,6 +1914,35 @@ async def minimaxh3(
 
 
 
+
+
+# -------------------------
+# VIVAGO SESSION CHECK
+# -------------------------
+@bot.tree.command(
+    name="vivagocheck",
+    description="Проверить авторизацию Vivago без запуска генерации",
+)
+async def vivagocheck(interaction: discord.Interaction):
+    await interaction.response.defer(ephemeral=True, thinking=True)
+    try:
+        await vivago.check_session()
+        await interaction.followup.send(
+            "Авторизация Vivago работает. URL загрузки получен; генерация не запускалась и кредиты не расходовались.",
+            ephemeral=True,
+        )
+    except VivagoError as e:
+        await interaction.followup.send(
+            f"Проверка Vivago не пройдена: {str(e)[:1200]}",
+            ephemeral=True,
+        )
+    except Exception as e:
+        await interaction.followup.send(
+            f"Неожиданная ошибка Vivago: {type(e).__name__}: {str(e)[:700]}",
+            ephemeral=True,
+        )
+
+
 # -------------------------
 # VIVAGO SEEDANCE 2.0
 # -------------------------
