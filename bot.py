@@ -25,7 +25,7 @@ from providers.ltx23 import LTX23Provider, LTX23Error
 from providers.ltx25 import LTX25Provider, LTX25Error
 from providers.minimax import MiniMaxProvider, MiniMaxError
 from providers.qwen_image import QwenImageProvider, QwenImageError
-from providers.vivago import Сервис генерацииProvider, VivagoError
+from providers.vivago import VivagoProvider, VivagoError
 
 
 # -------------------------
@@ -284,7 +284,7 @@ ltx25 = LTX25Provider()
 minimax = MiniMaxProvider()
 qwenimage = QwenImageProvider()
 otari = OtariProvider()
-vivago = Сервис генерацииProvider()
+vivago = VivagoProvider()
 
 
 # -------------------------
