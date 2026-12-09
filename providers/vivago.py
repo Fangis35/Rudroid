@@ -218,7 +218,7 @@ class VivagoProvider:
 
         if model_id not in self.MODELS:
             raise VivagoError("Неизвестная модель Seedance.")
-        if mode not in ("reference", "keyframes", "edit", "extend"):
+        if mode not in ("text_to_video", "reference", "keyframes", "edit", "extend"):
             raise VivagoError("Неизвестный режим генерации.")
         if not prompt.strip():
             raise VivagoError("Промпт не может быть пустым.")
@@ -234,6 +234,8 @@ class VivagoProvider:
 
         if len(images) > 9 or len(videos) > 3 or len(audios) > 3:
             raise VivagoError("Лимиты: до 9 изображений, 3 видео и 3 аудио.")
+        if mode == "text_to_video" and (images or videos or audios):
+            raise VivagoError("Режим Text-to-Video не принимает вложения. Убери изображения, видео и аудио.")
         if mode == "keyframes" and (not 1 <= len(images) <= 2 or videos or audios):
             raise VivagoError("Режим keyframes требует 1–2 изображения и не принимает видео/аудио.")
         if mode in ("edit", "extend") and (not 1 <= len(videos) <= 3 or images or audios):
