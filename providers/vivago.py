@@ -1,6 +1,7 @@
 import os
 import uuid
 import asyncio
+import re
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -291,6 +292,53 @@ class VivagoProvider:
             )
         return records[0]
 
+    @staticmethod
+    def _find_video_url(*sources):
+        """Ищет ссылку на видео во всех вложенных полях ответа Vivago."""
+        candidates = []
+        seen = set()
+        url_pattern = re.compile(r"https?://[^\\s\\\"'<>]+", re.IGNORECASE)
+        video_ext = (".mp4", ".mov", ".webm", ".m4v", ".mkv")
+        image_ext = (".jpg", ".jpeg", ".png", ".webp", ".gif")
+
+        def walk(value, key="", depth=0):
+            if depth > 12:
+                return
+            if isinstance(value, dict):
+                for child_key, child in value.items():
+                    walk(child, str(child_key).lower(), depth + 1)
+            elif isinstance(value, (list, tuple)):
+                for child in value:
+                    walk(child, key, depth + 1)
+            elif isinstance(value, str):
+                for match in url_pattern.findall(value):
+                    url = match.rstrip(".,);]")
+                    if url in seen:
+                        continue
+                    seen.add(url)
+                    parsed = urlparse(url)
+                    path = parsed.path.lower()
+                    if path.endswith(image_ext):
+                        continue
+                    score = 0
+                    if any(word in key for word in ("url", "download", "video", "media", "file", "asset", "content", "output", "result")):
+                        score += 10
+                    if path.endswith(video_ext):
+                        score += 12
+                    if any(word in path for word in ("/video", "/media", "/download", "/file", "/asset")):
+                        score += 4
+                    if parsed.scheme == "https":
+                        score += 1
+                    candidates.append((score, url))
+
+        for source in sources:
+            walk(source)
+
+        if not candidates:
+            return None
+        candidates.sort(key=lambda item: item[0], reverse=True)
+        return candidates[0][1]
+
     async def download_completed_video(self, task_id):
         record = await self.get_task_status(task_id)
         sub_assets = record.get("sub_assets") or []
@@ -328,18 +376,12 @@ class VivagoProvider:
                 "product": "agent",
             },
         )
-        download_data = self._unwrap(download)
-        url = (
-            download_data.get("url")
-            or download_data.get("download_url")
-            or download_data.get("downloadUrl")
-            or download.get("url")
-            or download.get("download_url")
-        )
-        if not isinstance(url, str) or not url.startswith("http"):
+        url = self._find_video_url(download, record, sub_assets, ready)
+        if not url:
             raise VivagoError(
-                "Задача готова, но Vivago не вернул ссылку скачивания. "
-                f"Ответ: {str(download)[:700]}"
+                "Задача готова, но ссылка не найдена ни в одном поле ответа Vivago. "
+                f"Ответ download: {str(download)[:700]} "
+                f"Ответ status: {str(record)[:500]}"
             )
 
         client = await self._get_client()
@@ -501,25 +543,19 @@ class VivagoProvider:
                         "product": "agent",
                     },
                 )
-                download_data = self._unwrap(download)
-                url = (
-                    download_data.get("url")
-                    or download_data.get("download_url")
-                    or download_data.get("downloadUrl")
-                    or download.get("url")
-                    or download.get("download_url")
-                )
-                if not isinstance(url, str) or not url.startswith("http"):
+                url = self._find_video_url(download, record, sub_assets, ready)
+                if not url:
                     asset_diagnostic = self._generation_diagnostics(record, task_id)
                     asset = ready[0]
                     media = asset.get("media")
                     media_keys = ", ".join(sorted(media.keys())) if isinstance(media, dict) else type(media).__name__
                     raise VivagoError(
-                        "Задача завершилась, но Vivago не вернул ссылку скачивания. "
+                        "Задача завершилась, но ссылка не найдена ни в одном поле ответа Vivago. "
                         f"\\nДиагностика: {asset_diagnostic}"
                         f"\\ncontent_id: {str(content_id)[:120]}"
                         f"\\nmedia: {media_keys}"
                         f"\\nОтвет download: {str(download)[:500]}"
+                        f"\\nОтвет status: {str(record)[:500]}"
                     )
                 client = await self._get_client()
                 try:
