@@ -285,10 +285,19 @@ class VivagoProvider:
         accepted_generic = verify_type.startswith(("application/octet-stream", "binary/octet-stream"))
 
         if verify_response.is_error or not verify_size:
+            # Диагностическое тело ответа помогает определить причину HTTP 400.
+            # VivagoError дополнительно скрывает URL и внутренние названия сервиса.
+            try:
+                verify_detail = verify_response.text[:500].strip()
+            except Exception:
+                verify_detail = ""
+            if not verify_detail:
+                verify_detail = "тело ответа пустое"
             raise VivagoError(
                 f"Файл {attachment.filename} загружен, но ссылка недоступна "
                 f"(HTTP {verify_status}, тип {verify_type or 'не указан'}, "
-                f"{verify_size} байт). Генерация не запускалась."
+                f"{verify_size} байт). Ответ сервера: {verify_detail}. "
+                "Генерация не запускалась."
             )
 
         if not (verify_type.startswith(expected_type) or accepted_generic):
