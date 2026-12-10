@@ -295,16 +295,31 @@ class VivagoProvider:
             "video": "video/",
             "audio": "audio/",
         }[media_type]
-        try:
-            verify_response = await client.get(
-                public_url,
-                follow_redirects=True,
-                timeout=httpx.Timeout(90.0, connect=20.0, read=90.0),
-            )
-        except httpx.HTTPError as e:
+        # CDN может обновляться с задержкой после PUT в хранилище.
+        # Повторно проверяем именно публичный адрес, который затем получает
+        # генератор; не отправляем задачу, пока файл не читается извне.
+        verify_response = None
+        verify_error = None
+        for attempt, delay in enumerate((0, 1, 2, 4, 6), start=1):
+            if delay:
+                await asyncio.sleep(delay)
+            try:
+                verify_response = await client.get(
+                    public_url,
+                    follow_redirects=True,
+                    headers={"Cache-Control": "no-cache"},
+                    timeout=httpx.Timeout(90.0, connect=20.0, read=90.0),
+                )
+                if verify_response.is_success and verify_response.content:
+                    break
+            except httpx.HTTPError as e:
+                verify_error = type(e).__name__
+
+        if verify_response is None:
             raise VivagoError(
-                f"Файл загружен, но публичная ссылка не прошла проверку "
-                f"(ошибка соединения: {type(e).__name__}). Генерация не запускалась."
+                f"Файл {attachment.filename} загружен, но CDN не ответил "
+                f"после повторных проверок ({verify_error or 'ошибка соединения'}). "
+                "Генерация не запускалась."
             )
 
         verify_status = verify_response.status_code
@@ -314,8 +329,6 @@ class VivagoProvider:
         accepted_generic = verify_type.startswith(("application/octet-stream", "binary/octet-stream"))
 
         if verify_response.is_error or not verify_size:
-            # Диагностическое тело ответа помогает определить причину HTTP 400.
-            # VivagoError дополнительно скрывает URL и внутренние названия сервиса.
             try:
                 verify_detail = verify_response.text[:500].strip()
             except Exception:
@@ -324,9 +337,9 @@ class VivagoProvider:
                 verify_detail = "тело ответа пустое"
             raise VivagoError(
                 f"Файл {attachment.filename} загружен, но ссылка недоступна "
-                f"(HTTP {verify_status}, тип {verify_type or 'не указан'}, "
-                f"{verify_size} байт). Ответ сервера: {verify_detail}. "
-                "Генерация не запускалась."
+                f"после повторных проверок (HTTP {verify_status}, "
+                f"тип {verify_type or 'не указан'}, {verify_size} байт). "
+                f"Ответ сервера: {verify_detail}. Генерация не запускалась."
             )
 
         if not (verify_type.startswith(expected_type) or accepted_generic):
