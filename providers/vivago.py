@@ -47,6 +47,12 @@ class VivagoProvider:
             "max_resolution": {"480p", "720p", "1080p"},
             "max_duration": 30,
         },
+        "happywan_prime": {
+            "module": "video_diffusion_happy_wan_prime",
+            "version": "happywan-prime",
+            "max_resolution": {"480p"},
+            "max_duration": 30,
+        },
     }
 
     def __init__(self):
