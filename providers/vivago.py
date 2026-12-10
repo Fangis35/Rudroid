@@ -380,7 +380,8 @@ class VivagoProvider:
                 ) as range_response:
                     range_status = str(range_response.status_code)
                     range_header = range_response.headers.get("content-range", "")
-                    await range_response.aread() if range_response.status_code == 206 else asyncio.sleep(0)
+                    if range_response.status_code == 206:
+                        await range_response.aread()
             except httpx.HTTPError as e:
                 range_status = type(e).__name__
 
