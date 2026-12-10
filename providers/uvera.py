@@ -55,16 +55,18 @@ class UveraProvider:
         try:
             if self.SESSION_FILE.exists():
                 data = json.loads(self.SESSION_FILE.read_text(encoding="utf-8"))
-                self.access_token = data.get("access_token")
+                # Access Token is always renewed from Refresh Token on startup.
+                # This avoids using a damaged token copied from browser screenshots.
+                self.access_token = None
                 self.refresh_token = data.get("refresh_token")
-                self.access_expires_at = float(data.get("access_expires_at", 0))
+                self.access_expires_at = 0.0
         except Exception as exc:
             print(f"Uvera: не удалось прочитать локальную сессию: {type(exc).__name__}")
 
         if not self.refresh_token:
             self.refresh_token = os.getenv("UVERA_REFRESH_TOKEN", "").strip() or None
-        if not self.access_token:
-            self.access_token = os.getenv("UVERA_ACCESS_TOKEN", "").strip() or None
+        # UVERA_ACCESS_TOKEN is intentionally not read from ENV.
+        # It is obtained automatically using UVERA_REFRESH_TOKEN.
 
     def _save_session(self):
         data = {
@@ -104,6 +106,26 @@ class UveraProvider:
             parts.append(f"{'access_token' if name == 'UVERA_ACCESS_TOKEN' else 'refresh_token'}={value}")
         return "; ".join(parts)
 
+    def _refresh_cookie_header(self):
+        value = self.refresh_token
+        if not value:
+            raise UveraError(
+                "Не задан UVERA_REFRESH_TOKEN. Добавь refresh_token в переменные окружения хостинга."
+            )
+        try:
+            value.encode("ascii")
+        except UnicodeEncodeError as exc:
+            raise UveraError(
+                f"UVERA_REFRESH_TOKEN содержит недопустимый не-ASCII символ "
+                f"(позиция {exc.start}). Проверь Refresh Token в ENV."
+            ) from None
+        if any(ch in value for ch in ";,\\r\\n"):
+            raise UveraError(
+                "UVERA_REFRESH_TOKEN содержит недопустимые символы Cookie. "
+                "Проверь, что вставлено только значение токена."
+            )
+        return f"refresh_token={value}"
+
     async def _refresh(self, client):
         if not self.refresh_token:
             raise UveraError(
@@ -113,7 +135,7 @@ class UveraProvider:
         try:
             response = await client.post(
                 "/web/auth/refresh",
-                headers={"Cookie": self._cookie_header()},
+                headers={"Cookie": self._refresh_cookie_header()},
             )
             response.raise_for_status()
             body = self._parse_json_response(response, "обновление сессии")
