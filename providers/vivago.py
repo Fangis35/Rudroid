@@ -53,6 +53,7 @@ class VivagoProvider:
         self.refresh_token = os.getenv("VIVAGO_REFRESH_TOKEN", "").strip()
         self.client = None
         self._session_ready = False
+        self.ticket = None
 
     async def _get_client(self):
         if self.client is None:
@@ -74,6 +75,7 @@ class VivagoProvider:
             await self.client.aclose()
             self.client = None
             self._session_ready = False
+            self.ticket = None
 
     @staticmethod
     def _unwrap(data):
@@ -171,12 +173,20 @@ class VivagoProvider:
 
         # Refresh-Token нельзя использовать как Bearer: API возвращает
         # отдельный временный ticket, который и требуется для всех запросов.
-        client.headers["Authorization"] = f"Bearer {ticket.strip()}"
+        # Не добавляем Bearer в общие headers клиента: тот же клиент
+        # обращается к внешнему CDN, где этот токен не является авторизацией.
+        # Передаём ticket только запросам к API через _api().
+        self.ticket = ticket.strip()
         self._session_ready = True
 
     async def _api(self, method, path, **kwargs):
         await self._ensure_session()
         client = await self._get_client()
+
+        headers = dict(kwargs.pop("headers", {}) or {})
+        if self.ticket:
+            headers["Authorization"] = f"Bearer {self.ticket}"
+        kwargs["headers"] = headers
 
         try:
             response = await client.request(method, path, **kwargs)
