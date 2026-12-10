@@ -2193,6 +2193,7 @@ async def run_vivago_seedance(
         "seedance_2.0": "Seedance 2.0",
         "seedance_2.0_mini": "Seedance 2.0 mini",
         "seedance_2.5": "Seedance 2.5",
+        "happywan_prime": "HappyWan Prime",
     }.get(model, "Seedance")
 
     async def update_status(message, progress=None):
@@ -2278,6 +2279,7 @@ async def run_vivago_seedance(
         app_commands.Choice(name="Seedance 2.0", value="seedance_2.0"),
         app_commands.Choice(name="Seedance 2.0 mini", value="seedance_2.0_mini"),
         app_commands.Choice(name="Seedance 2.5", value="seedance_2.5"),
+        app_commands.Choice(name="HappyWan Prime", value="happywan_prime"),
     ],
     mode=[
         app_commands.Choice(name="Text-to-Video — только текст", value="text_to_video"),
@@ -2538,6 +2540,7 @@ async def media_status(interaction: discord.Interaction, task_id: str):
         app_commands.Choice(name="Seedance 2.0", value="seedance_2.0"),
         app_commands.Choice(name="Seedance 2.0 mini", value="seedance_2.0_mini"),
         app_commands.Choice(name="Seedance 2.5", value="seedance_2.5"),
+        app_commands.Choice(name="HappyWan Prime", value="happywan_prime"),
     ],
     duration=[
         app_commands.Choice(name="4 секунды", value=4),
