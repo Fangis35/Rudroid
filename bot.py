@@ -2306,6 +2306,9 @@ async def run_vivago_seedance(
         app_commands.Choice(name="20 секунд", value=20),
         app_commands.Choice(name="25 секунд", value=25),
         app_commands.Choice(name="30 секунд", value=30),
+        app_commands.Choice(name="35 секунд", value=35),
+        app_commands.Choice(name="40 секунд", value=40),
+        app_commands.Choice(name="45 секунд", value=45),
     ],
     resolution=[
         app_commands.Choice(name="480p", value="480p"),
@@ -2560,6 +2563,9 @@ async def media_status(interaction: discord.Interaction, task_id: str):
         app_commands.Choice(name="20 секунд", value=20),
         app_commands.Choice(name="25 секунд", value=25),
         app_commands.Choice(name="30 секунд", value=30),
+        app_commands.Choice(name="35 секунд", value=35),
+        app_commands.Choice(name="40 секунд", value=40),
+        app_commands.Choice(name="45 секунд", value=45),
     ],
     resolution=[
         app_commands.Choice(name="480p", value="480p"),
