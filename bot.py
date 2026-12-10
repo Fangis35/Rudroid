@@ -26,6 +26,7 @@ from providers.ltx25 import LTX25Provider, LTX25Error
 from providers.minimax import MiniMaxProvider, MiniMaxError
 from providers.qwen_image import QwenImageProvider, QwenImageError
 from providers.vivago import VivagoProvider, VivagoError
+from providers.uvera import UveraProvider, UveraError
 
 
 # -------------------------
@@ -285,6 +286,7 @@ minimax = MiniMaxProvider()
 qwenimage = QwenImageProvider()
 otari = OtariProvider()
 vivago = VivagoProvider()
+uvera = UveraProvider()
 
 
 # -------------------------
@@ -2667,6 +2669,103 @@ async def stockimgcheck(interaction: discord.Interaction):
             f"Ошибка проверки Stockimg: {type(e).__name__}: {str(e)[:500]}",
             ephemeral=True,
         )
+
+# -------------------------
+# UVERA SEEDANCE 2.5 FLASH
+# -------------------------
+@app_commands.choices(
+    duration=[
+        app_commands.Choice(name="4 секунды", value=4),
+        app_commands.Choice(name="5 секунд", value=5),
+        app_commands.Choice(name="6 секунд", value=6),
+        app_commands.Choice(name="7 секунд", value=7),
+        app_commands.Choice(name="8 секунд", value=8),
+        app_commands.Choice(name="9 секунд", value=9),
+        app_commands.Choice(name="10 секунд", value=10),
+        app_commands.Choice(name="11 секунд", value=11),
+        app_commands.Choice(name="12 секунд", value=12),
+        app_commands.Choice(name="13 секунд", value=13),
+        app_commands.Choice(name="14 секунд", value=14),
+        app_commands.Choice(name="15 секунд", value=15),
+    ],
+    resolution=[
+        app_commands.Choice(name="480p", value="480p"),
+        app_commands.Choice(name="720p", value="720p"),
+    ],
+    ratio=[
+        app_commands.Choice(name="16:9", value="16:9"),
+        app_commands.Choice(name="9:16", value="9:16"),
+        app_commands.Choice(name="1:1", value="1:1"),
+        app_commands.Choice(name="4:3", value="4:3"),
+        app_commands.Choice(name="3:4", value="3:4"),
+    ],
+)
+@bot.tree.command(
+    name="uverseedance",
+    description="Создать видео через Uvera Seedance 2.5 Flash",
+)
+async def uverseedance(
+    interaction: discord.Interaction,
+    prompt: str,
+    duration: app_commands.Choice[int],
+    resolution: app_commands.Choice[str],
+    ratio: app_commands.Choice[str],
+    generate_audio: bool = True,
+):
+    await interaction.response.defer(thinking=True)
+    progress = await interaction.followup.send(
+        "**Uvera Seedance 2.5 Flash**\nЗадача отправляется…",
+        wait=True,
+    )
+    last_status = None
+
+    async def update_status(status):
+        nonlocal last_status
+        status = str(status or "unknown")
+        if status != last_status:
+            last_status = status
+            labels = {
+                "pending": "Ожидает запуска",
+                "queued": "В очереди",
+                "processing": "Генерация",
+                "running": "Генерация",
+                "completed": "Готово",
+                "failed": "Ошибка",
+            }
+            await progress.edit(
+                content=f"**Uvera Seedance 2.5 Flash**\nСтатус: **{labels.get(status.lower(), status[:80])}**"
+            )
+
+    try:
+        video_bytes = await uvera.generate_video(
+            prompt=prompt,
+            duration=duration.value,
+            resolution=resolution.value,
+            ratio=ratio.value,
+            generate_audio=generate_audio,
+            on_status=update_status,
+        )
+        await progress.edit(content="**Uvera Seedance 2.5 Flash — видео готово!**")
+        await send_video_or_link(
+            interaction,
+            video_bytes,
+            "uверa_seedance_2_5_flash.mp4",
+            "**Uvera Seedance 2.5 Flash — видео готово!**",
+        )
+        await send_long_text(
+            interaction,
+            prompt,
+            prefix="**Использованный промпт:**\n",
+        )
+    except UveraError as exc:
+        await progress.edit(content=f"**Ошибка Uvera:** {str(exc)[:1600]}")
+    except discord.HTTPException as exc:
+        await progress.edit(content=f"Discord не смог отправить результат: {str(exc)[:900]}")
+    except Exception as exc:
+        await progress.edit(
+            content=f"Неожиданная ошибка Uvera: {type(exc).__name__}: {str(exc)[:900]}"
+        )
+
 
 # -------------------------
 # START
