@@ -1,0 +1,5 @@
+uверa_session.json
+uверa_session.tmp
+__pycache__/
+*.py[cod]
+.env
