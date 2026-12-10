@@ -16,7 +16,7 @@ class UveraError(Exception):
 class UveraProvider:
     BASE_URL = "https://test.uvera.ai"
     MODEL = "seedance-2-5-flash"
-    SESSION_FILE = Path(__file__).resolve().parent.parent / "uверa_session.json"
+    SESSION_FILE = Path(__file__).resolve().parent.parent / "uvera_session.json"
 
     def __init__(self):
         self.access_token = None
