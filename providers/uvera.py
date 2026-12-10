@@ -28,7 +28,7 @@ class UveraProvider:
     @staticmethod
     def _parse_json_response(response, stage):
         try:
-            body = self._parse_json_response(response, "обновление сессии")
+            body = response.json()
         except ValueError as exc:
             content_type = response.headers.get("content-type", "не указан")
             snippet = " ".join((response.text or "").split())[:240]
@@ -100,7 +100,7 @@ class UveraProvider:
                 headers={"Cookie": self._cookie_header()},
             )
             response.raise_for_status()
-            body = response.json()
+            body = self._parse_json_response(response, "обновление сессии")
         except httpx.HTTPError as exc:
             raise UveraError(f"Не удалось обновить сессию Uvera: {type(exc).__name__}.")
 
