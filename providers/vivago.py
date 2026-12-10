@@ -157,10 +157,21 @@ class VivagoProvider:
                 f"HTTP {response.status_code}, тип ответа: {response.headers.get('content-type', 'unknown')}."
             )
 
-        if isinstance(body, dict) and body.get("code") not in (None, 0, 200, "0", "200"):
+        if not isinstance(body, dict) or body.get("code") != 0:
             message = body.get("message") or body.get("msg") or "ошибка авторизации"
-            raise VivagoError(f"Сервис отклонил обновление сессии: {str(message)[:400]}")
+            raise VivagoError(f"Сервис отклонил обновление сессии: {str(message)[:300]}")
 
+        result = body.get("result")
+        ticket = result.get("token") if isinstance(result, dict) else None
+        if not isinstance(ticket, str) or not ticket.strip():
+            raise VivagoError(
+                "Сервис принял refresh token, но не вернул временный ticket "
+                "в ожидаемом поле result.token. Проверь актуальность refresh token."
+            )
+
+        # Refresh-Token нельзя использовать как Bearer: API возвращает
+        # отдельный временный ticket, который и требуется для всех запросов.
+        client.headers["Authorization"] = f"Bearer {ticket.strip()}"
         self._session_ready = True
 
     async def _api(self, method, path, **kwargs):
