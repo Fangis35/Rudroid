@@ -588,8 +588,13 @@ class VivagoProvider:
             raise VivagoError("Режим Text-to-Video не принимает вложения. Убери изображения, видео и аудио.")
         if mode == "keyframes" and (not 1 <= len(images) <= 2 or videos or audios):
             raise VivagoError("Режим keyframes требует 1–2 изображения и не принимает видео/аудио.")
-        if mode in ("edit", "extend") and (not 1 <= len(videos) <= 3 or images or audios):
-            raise VivagoError(f"Режим {mode} требует 1–3 видео и не принимает другие референсы.")
+        if mode == "edit" and (not 1 <= len(videos) <= 3 or audios):
+            raise VivagoError(
+                "Режим Edit требует 1–3 исходных видео, допускает до 9 изображений "
+                "и пока не принимает аудио-референсы."
+            )
+        if mode == "extend" and (not 1 <= len(videos) <= 3 or images or audios):
+            raise VivagoError("Режим Extend требует 1–3 видео и не принимает другие референсы.")
         if mode == "reference" and model_id != "seedance_2.5" and audios and not (images or videos):
             raise VivagoError("Для аудио-референсов Seedance 2.0 нужно добавить хотя бы одно изображение или видео.")
 
