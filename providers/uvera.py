@@ -82,10 +82,26 @@ class UveraProvider:
 
     def _cookie_header(self):
         parts = []
-        if self.access_token:
-            parts.append(f"access_token={self.access_token}")
-        if self.refresh_token:
-            parts.append(f"refresh_token={self.refresh_token}")
+        for name, value in (
+            ("UVERA_ACCESS_TOKEN", self.access_token),
+            ("UVERA_REFRESH_TOKEN", self.refresh_token),
+        ):
+            if not value:
+                continue
+            try:
+                value.encode("ascii")
+            except UnicodeEncodeError as exc:
+                raise UveraError(
+                    f"{name} содержит недопустимый не-ASCII символ "
+                    f"(позиция {exc.start}). Проверь значение в ENV или uvera_session.json: "
+                    "вставь только само значение токена без кавычек, пробелов и подписи."
+                ) from None
+            if any(ch in value for ch in ";,\\r\\n"):
+                raise UveraError(
+                    f"{name} содержит недопустимые символы Cookie. "
+                    "Проверь, что вставлено только значение токена."
+                )
+            parts.append(f"{'access_token' if name == 'UVERA_ACCESS_TOKEN' else 'refresh_token'}={value}")
         return "; ".join(parts)
 
     async def _refresh(self, client):
