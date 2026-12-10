@@ -1,6 +1,7 @@
 import os
 import uuid
 import asyncio
+import hashlib
 import re
 from pathlib import Path
 from urllib.parse import urlparse
@@ -295,6 +296,9 @@ class VivagoProvider:
             "video": "video/",
             "audio": "audio/",
         }[media_type]
+        original_size = len(content)
+        original_sha256 = hashlib.sha256(content).hexdigest()
+
         # CDN может обновляться с задержкой после PUT в хранилище.
         # Повторно проверяем именно публичный адрес, который затем получает
         # генератор; не отправляем задачу, пока файл не читается извне.
@@ -348,6 +352,46 @@ class VivagoProvider:
                 f"({verify_type or 'не указан'}; ожидался {expected_prefix}). "
                 "Генерация остановлена до отправки запроса."
             )
+
+        verified_sha256 = hashlib.sha256(verify_response.content).hexdigest()
+        if verify_size != original_size or verified_sha256 != original_sha256:
+            raise VivagoError(
+                f"Проверка загрузки {attachment.filename} не пройдена: "
+                f"исходник {original_size} байт / SHA-256 {original_sha256[:16]}, "
+                f"CDN {verify_size} байт / SHA-256 {verified_sha256[:16]}. "
+                "Файл на CDN отличается от исходного; генерация не запускалась."
+            )
+
+        # Проверяем поддержку HTTP Range без скачивания всего файла повторно.
+        # Ответ 206 означает, что CDN корректно обслуживает частичный запрос.
+        range_status = "unknown"
+        range_header = ""
+        if media_type == "video":
+            try:
+                async with client.stream(
+                    "GET",
+                    public_url,
+                    follow_redirects=True,
+                    headers={
+                        "Range": "bytes=0-0",
+                        "Cache-Control": "no-cache",
+                    },
+                    timeout=httpx.Timeout(30.0, connect=15.0, read=20.0),
+                ) as range_response:
+                    range_status = str(range_response.status_code)
+                    range_header = range_response.headers.get("content-range", "")
+                    await range_response.aread() if range_response.status_code == 206 else asyncio.sleep(0)
+            except httpx.HTTPError as e:
+                range_status = type(e).__name__
+
+        print(
+            "[Vivago upload check] "
+            f"type={media_type} filename={filename} "
+            f"size={original_size} sha256={original_sha256} "
+            f"cdn_status={verify_status} cdn_type={verify_type or 'unknown'} "
+            f"cdn_size={verify_size} hash_match=true "
+            f"range_status={range_status} content_range={range_header or 'none'}"
+        )
 
         return public_url
 
@@ -619,6 +663,13 @@ class VivagoProvider:
                     "получить идентификатор референса. Генерация не запускалась."
                 )
             uploaded[media_type].append(source_id)
+            if media_type == "video":
+                print(
+                    "[Vivago source reference] "
+                    f"filename={Path(urlparse(public_url).path).name} "
+                    f"source_id={source_id} "
+                    f"source_id_has_extension={Path(source_id).suffix.lower() in ('.mp4', '.mov')}"
+                )
 
         custom_params = {"generate_audio": bool(generate_audio)}
         if mode in ("edit", "extend"):
