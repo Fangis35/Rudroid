@@ -51,7 +51,7 @@ class VivagoProvider:
             "module": "video_diffusion_happy_wan_prime",
             "version": "happywan-prime",
             "max_resolution": {"480p"},
-            "max_duration": 30,
+            "max_duration": 45,
         },
     }
 
