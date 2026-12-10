@@ -2749,7 +2749,7 @@ async def uverseedance(
         await send_video_or_link(
             interaction,
             video_bytes,
-            "uверa_seedance_2_5_flash.mp4",
+            "uvera_seedance_2_5_flash.mp4",
             "**Uvera Seedance 2.5 Flash — видео готово!**",
         )
         await send_long_text(
