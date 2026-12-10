@@ -25,6 +25,32 @@ class UveraProvider:
         self._lock = asyncio.Lock()
         self._load_session()
 
+    @staticmethod
+    def _parse_json_response(response, stage):
+        try:
+            body = self._parse_json_response(response, "обновление сессии")
+        except ValueError as exc:
+            content_type = response.headers.get("content-type", "не указан")
+            snippet = " ".join((response.text or "").split())[:240]
+            import re
+            snippet = re.sub(
+                r'(?i)("?(?:access_token|refresh_token)"?\\s*[:=]\\s*"?)[^",\\s}]+',
+                r'\\1[СКРЫТО]',
+                snippet,
+            )
+            raise UveraError(
+                f"Некорректный ответ Uvera на этапе «{stage}»: "
+                f"HTTP {response.status_code}, Content-Type: {content_type}, "
+                f"URL: {str(response.url)[:180]}, тело: {snippet or '[пусто]'}"
+            ) from exc
+
+        if not isinstance(body, dict):
+            raise UveraError(
+                f"Uvera вернула неожиданный формат на этапе «{stage}»: "
+                f"ожидался JSON-объект, получен {type(body).__name__}."
+            )
+        return body
+
     def _load_session(self):
         try:
             if self.SESSION_FILE.exists():
@@ -77,8 +103,6 @@ class UveraProvider:
             body = response.json()
         except httpx.HTTPError as exc:
             raise UveraError(f"Не удалось обновить сессию Uvera: {type(exc).__name__}.")
-        except ValueError:
-            raise UveraError("Uvera вернула некорректный JSON при обновлении сессии.")
 
         if body.get("code") != 0:
             message = str(body.get("msg") or "неизвестная ошибка")
@@ -161,11 +185,9 @@ class UveraProvider:
                     headers={"Cookie": self._cookie_header()},
                 )
                 response.raise_for_status()
-                result = response.json()
+                result = self._parse_json_response(response, "запуск генерации")
             except httpx.HTTPError as exc:
                 raise UveraError(f"Ошибка запуска Uvera: {type(exc).__name__}.")
-            except ValueError:
-                raise UveraError("Uvera вернула некорректный JSON при запуске задачи.")
 
             if result.get("code") != 0:
                 message = str(result.get("msg") or "неизвестная ошибка")
@@ -190,13 +212,11 @@ class UveraProvider:
                         headers={"Cookie": self._cookie_header()},
                     )
                     status_response.raise_for_status()
-                    status_body = status_response.json()
+                    status_body = self._parse_json_response(status_response, "проверка статуса")
                 except httpx.HTTPError as exc:
                     raise UveraError(
                         f"Ошибка проверки задачи Uvera: {type(exc).__name__}."
                     )
-                except ValueError:
-                    raise UveraError("Uvera вернула некорректный JSON статуса.")
 
                 if status_body.get("code") != 0:
                     message = str(status_body.get("msg") or "ошибка статуса")
