@@ -711,13 +711,8 @@ class VivagoProvider:
             "audios": uploaded["audio"],
             "template_id": "",
             "style": "default",
-            # В текущем endpoint Vivago фактически инвертирует ориентацию
-            # относительно выбранного значения. Компенсируем это здесь,
-            # чтобы выбранный пользователем формат совпадал с результатом.
-            "wh_ratio": {
-                "9:16": "16:9",
-                "16:9": "9:16",
-            }.get(aspect_ratio, aspect_ratio),
+            # Передаём выбранное в Discord соотношение сторон без инверсии.
+            "wh_ratio": aspect_ratio,
             "params": {
                 "mode": resolution,
                 "duration": duration,
