@@ -446,11 +446,12 @@ async def upload_video_to_fal(video_bytes: bytes, filename: str) -> str:
     if not os.getenv("FAL_KEY", "").strip():
         raise RuntimeError("Не задан FAL_KEY для резервной загрузки.")
 
-    def upload():
-        import fal_client
-        return fal_client.upload(video_bytes, "video/mp4", filename)
+    import fal_client
 
-    url = await asyncio.to_thread(upload)
+    # В fal-client 1.x upload() — асинхронная функция.
+    # Её нужно await-ить, иначе возвращается coroutine вместо URL.
+    url = await fal_client.upload(video_bytes, "video/mp4", filename)
+
     if not isinstance(url, str) or not url.startswith("https://"):
         raise RuntimeError("fal.ai не вернул корректную HTTPS-ссылку.")
     return url
