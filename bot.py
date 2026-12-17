@@ -299,7 +299,7 @@ class WhitelistTree(app_commands.CommandTree):
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         command = interaction.command
         command_name = command.name if command else ""
-        admin_commands = {"allowserver", "denyserver", "serverlist"}
+        admin_commands = {"allowserver", "denyserver", "serverlist", "userlookup"}
 
         if command_name in admin_commands:
             if interaction.user.id != OWNER_ID:
@@ -527,6 +527,98 @@ async def send_video_or_link(
         "Discord не принял видео, Catbox и fal.ai также не смогли загрузить файл. "
         + " | ".join(errors)
     )
+
+
+# -------------------------
+# USER LOOKUP BY DISCORD ID
+# -------------------------
+@bot.tree.command(
+    name="userlookup",
+    description="Показать ник и аватар пользователя по Discord ID"
+)
+@app_commands.describe(user_id="Discord ID пользователя")
+async def userlookup(interaction: discord.Interaction, user_id: str):
+    user_id = user_id.strip()
+
+    if not user_id.isdigit():
+        await interaction.response.send_message(
+            "ID должен состоять только из цифр.",
+            ephemeral=True,
+        )
+        return
+
+    try:
+        target_id = int(user_id)
+        if target_id <= 0 or target_id > 2**64 - 1:
+            raise ValueError
+
+        await interaction.response.defer(ephemeral=True, thinking=True)
+
+        member = None
+        if interaction.guild is not None:
+            try:
+                member = await interaction.guild.fetch_member(target_id)
+            except discord.NotFound:
+                member = None
+            except discord.Forbidden:
+                member = None
+            except discord.HTTPException:
+                member = None
+
+        target = member or await bot.fetch_user(target_id)
+
+        display_name = (
+            member.display_name
+            if member is not None
+            else (target.global_name or target.name)
+        )
+        username = f"@{target.name}"
+        avatar_url = target.display_avatar.url
+
+        embed = discord.Embed(
+            title="Пользователь Discord",
+            description=(
+                f"**Ник:** {discord.utils.escape_markdown(display_name)}\n"
+                f"**Username:** {discord.utils.escape_markdown(username)}\n"
+                f"**ID:** `{target.id}`"
+            ),
+            color=discord.Color.blurple(),
+        )
+        embed.set_thumbnail(url=avatar_url)
+        embed.set_image(url=avatar_url)
+        embed.add_field(
+            name="Аватар",
+            value=f"[Открыть оригинал]({avatar_url})",
+            inline=False,
+        )
+
+        await interaction.followup.send(embed=embed, ephemeral=True)
+
+    except ValueError:
+        await interaction.followup.send(
+            "Укажи корректный Discord ID.",
+            ephemeral=True,
+        )
+    except discord.NotFound:
+        await interaction.followup.send(
+            "Пользователь с таким ID не найден.",
+            ephemeral=True,
+        )
+    except discord.Forbidden:
+        await interaction.followup.send(
+            "Discord запретил получить данные этого пользователя.",
+            ephemeral=True,
+        )
+    except discord.HTTPException as exc:
+        await interaction.followup.send(
+            f"Не удалось получить пользователя: HTTP {exc.status}.",
+            ephemeral=True,
+        )
+    except Exception as exc:
+        await interaction.followup.send(
+            f"Ошибка поиска пользователя: {type(exc).__name__}: {str(exc)[:300]}",
+            ephemeral=True,
+        )
 
 
 # -------------------------
