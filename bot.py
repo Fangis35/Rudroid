@@ -212,6 +212,217 @@ class OtariProvider:
 
 
 # -------------------------
+# WAN 2.1 / SEEDANCE COMPATIBLE API
+# -------------------------
+class Wan21SeedanceProvider:
+    BASE_URL = os.getenv("WAN21_API_BASE_URL", "http://183.240.64.30:8000").rstrip("/")
+
+    @staticmethod
+    def _walk(value):
+        if isinstance(value, dict):
+            yield value
+            for child in value.values():
+                yield from Wan21SeedanceProvider._walk(child)
+        elif isinstance(value, list):
+            for child in value:
+                yield from Wan21SeedanceProvider._walk(child)
+
+    @classmethod
+    def _find_value(cls, data, keys):
+        for item in cls._walk(data):
+            for key in keys:
+                value = item.get(key)
+                if value is not None and value != "":
+                    return value
+        return None
+
+    async def _request(self, method, path, token, **kwargs):
+        headers = {
+            "Authorization": f"Bearer {token}",
+            "X-API-Key": token,
+            "Accept": "application/json",
+        }
+        timeout = httpx.Timeout(90.0, connect=25.0)
+        async with httpx.AsyncClient(
+            base_url=self.BASE_URL,
+            headers=headers,
+            timeout=timeout,
+            follow_redirects=True,
+        ) as client:
+            response = await client.request(method, path, **kwargs)
+            if response.is_error:
+                try:
+                    detail = response.json()
+                except Exception:
+                    detail = response.text[:700]
+                raise RuntimeError(
+                    f"API HTTP {response.status_code}: {str(detail)[:900]}"
+                )
+            return response
+
+    async def generate(self, mode, prompt, duration, ratio, negative_prompt="", seed=-1, on_status=None):
+        token = os.getenv("WAN21_API_TOKEN", "").strip()
+        if not token:
+            raise RuntimeError("Не задан WAN21_API_TOKEN в ENV.")
+
+        if not prompt.strip():
+            raise RuntimeError("Промпт не может быть пустым.")
+        if duration not in range(2, 8):
+            raise RuntimeError("Длительность должна быть от 2 до 7 секунд.")
+
+        if self.BASE_URL.lower().startswith("http://"):
+            if os.getenv("WAN21_ALLOW_INSECURE", "").strip().lower() not in ("1", "true", "yes"):
+                raise RuntimeError(
+                    "API использует HTTP без шифрования. Для теста добавь WAN21_ALLOW_INSECURE=true в ENV. "
+                    "Не используй постоянный или важный токен по HTTP."
+                )
+
+        ratio_to_size = {
+            "16:9": "832*480",
+            "9:16": "480*832",
+            "1:1": "624*624",
+        }
+        if ratio not in ratio_to_size:
+            raise RuntimeError("Поддерживаются пропорции 16:9, 9:16 и 1:1.")
+
+        if mode == "wan21":
+            payload = {
+                "prompt": prompt,
+                "negative_prompt": negative_prompt or "",
+                "size": ratio_to_size[ratio],
+                "frame_num": duration * 16 + 1,
+                "sampling_steps": 15,
+                "guide_scale": 5.0,
+                "shift": 5.0,
+                "seed": seed,
+            }
+            create_path = "/v1/videos/generations"
+            status_template = "/v1/tasks/{task_id}"
+            title = "Wan2.1"
+        else:
+            payload = {
+                "prompt": prompt,
+                "negative_prompt": negative_prompt or "",
+                "duration": duration,
+                "aspect_ratio": ratio,
+            }
+            create_path = "/ext/seedance/v1/videos/generations"
+            status_template = "/ext/seedance/v1/videos/tasks/{task_id}"
+            title = "Seedance-compatible"
+
+        try:
+            response = await self._request(
+                "POST", create_path, token, params={"wait": 0}, json=payload
+            )
+            try:
+                result = response.json()
+            except Exception:
+                raise RuntimeError("API вернул не JSON при создании задачи.")
+
+            task_id = self._find_value(
+                result, ("task_id", "taskId", "task", "id", "job_id", "jobId")
+            )
+            if isinstance(task_id, (dict, list)):
+                task_id = None
+
+            video_url = self._find_value(
+                result, ("video_url", "videoUrl", "download_url", "downloadUrl")
+            )
+            content_id = self._find_value(
+                result, ("content_id", "contentId", "video_id", "videoId")
+            )
+
+            if video_url and isinstance(video_url, str) and video_url.startswith("https://"):
+                video_response = await self._request("GET", video_url, token)
+                return video_response.content
+
+            if not task_id and not content_id:
+                raise RuntimeError(
+                    "Не удалось определить task_id/content_id в ответе API. "
+                    f"Ответ сервера: {str(result)[:1100]}"
+                )
+
+            if on_status:
+                await on_status("queued")
+
+            deadline = asyncio.get_running_loop().time() + 1800
+            last_status = None
+            while asyncio.get_running_loop().time() < deadline:
+                if content_id:
+                    file_response = await self._request(
+                        "GET", f"/v1/videos/{content_id}/file", token
+                    )
+                    content_type = file_response.headers.get("content-type", "")
+                    if file_response.content and (
+                        "video" in content_type or file_response.content[:4] == b"\x00\x00\x00"
+                        or file_response.content[:3] == b"\xff\xd8\xff"
+                    ):
+                        return file_response.content
+                    if file_response.content and not content_type.startswith("application/json"):
+                        return file_response.content
+
+                if not task_id:
+                    raise RuntimeError(
+                        "Получен content_id, но файл не удалось скачать; task_id отсутствует."
+                    )
+
+                status_response = await self._request(
+                    "GET", status_template.format(task_id=task_id), token
+                )
+                try:
+                    status_data = status_response.json()
+                except Exception:
+                    raise RuntimeError("API вернул не JSON при проверке статуса задачи.")
+
+                status = str(self._find_value(
+                    status_data, ("status", "state", "task_status", "taskStatus")
+                ) or "processing").lower()
+
+                if status != last_status:
+                    last_status = status
+                    if on_status:
+                        await on_status(status)
+
+                content_id = self._find_value(
+                    status_data, ("content_id", "contentId", "video_id", "videoId")
+                ) or content_id
+                video_url = self._find_value(
+                    status_data, ("video_url", "videoUrl", "download_url", "downloadUrl")
+                )
+
+                if video_url and isinstance(video_url, str) and video_url.startswith("https://"):
+                    video_response = await self._request("GET", video_url, token)
+                    if video_response.content:
+                        return video_response.content
+
+                if status in ("failed", "error", "cancelled", "canceled"):
+                    detail = self._find_value(
+                        status_data, ("error", "message", "detail", "reason")
+                    ) or str(status_data)[:700]
+                    raise RuntimeError(f"Генерация завершилась ошибкой: {str(detail)[:800]}")
+
+                if status in ("completed", "complete", "success", "succeeded", "done"):
+                    if content_id:
+                        file_response = await self._request(
+                            "GET", f"/v1/videos/{content_id}/file", token
+                        )
+                        if file_response.content:
+                            return file_response.content
+                    raise RuntimeError(
+                        "Задача завершена, но API не вернул content_id или доступный файл. "
+                        f"Ответ: {str(status_data)[:900]}"
+                    )
+
+                await asyncio.sleep(8)
+
+            raise RuntimeError("Истекло время ожидания генерации (30 минут).")
+        except httpx.TimeoutException:
+            raise RuntimeError("Тайм-аут при обращении к API.")
+        except httpx.HTTPError as exc:
+            raise RuntimeError(f"Ошибка соединения с API: {type(exc).__name__}: {str(exc)[:500]}")
+
+
+# -------------------------
 # ENVIRONMENT
 # -------------------------
 BASE_DIR = Path(__file__).resolve().parent
@@ -287,6 +498,7 @@ qwenimage = QwenImageProvider()
 otari = OtariProvider()
 vivago = VivagoProvider()
 uvera = UveraProvider()
+wan21_seedance = Wan21SeedanceProvider()
 
 
 # -------------------------
@@ -2857,6 +3069,139 @@ async def uverseedance(
         await progress.edit(
             content=f"Неожиданная ошибка Uvera: {type(exc).__name__}: {str(exc)[:900]}"
         )
+
+
+# -------------------------
+# WAN 2.1 / SEEDANCE 1 COMPATIBILITY TEST COMMANDS
+# -------------------------
+async def run_wan21_generation(interaction, mode, prompt, duration, ratio, negative_prompt="", seed=-1):
+    await interaction.response.defer(thinking=True)
+    label = "Wan2.1" if mode == "wan21" else "Seedance-compatible endpoint"
+    progress = await interaction.followup.send(
+        f"**{label}**\nОтправляю задачу…",
+        wait=True,
+    )
+    last_status = None
+
+    async def update_status(status):
+        nonlocal last_status
+        status = str(status or "processing").lower()
+        if status == last_status:
+            return
+        last_status = status
+        labels = {
+            "pending": "Ожидает запуска",
+            "queued": "В очереди",
+            "processing": "Генерация",
+            "running": "Генерация",
+            "completed": "Готово",
+            "complete": "Готово",
+            "success": "Готово",
+            "succeeded": "Готово",
+            "failed": "Ошибка",
+        }
+        await progress.edit(
+            content=f"**{label}**\nСтатус: **{labels.get(status, status[:80])}**"
+        )
+
+    try:
+        video_bytes = await wan21_seedance.generate(
+            mode=mode,
+            prompt=prompt,
+            duration=duration,
+            ratio=ratio,
+            negative_prompt=negative_prompt,
+            seed=seed,
+            on_status=update_status,
+        )
+        await progress.edit(content=f"**{label} — видео готово!**")
+        filename = "wan21.mp4" if mode == "wan21" else "seedance1_compat.mp4"
+        await send_video_or_link(
+            interaction,
+            video_bytes,
+            filename,
+            f"**{label} — видео готово!**",
+        )
+        await send_long_text(
+            interaction, prompt, prefix="**Использованный промпт:**\n"
+        )
+    except Exception as exc:
+        await progress.edit(
+            content=f"**Ошибка {label}:** {type(exc).__name__}: {str(exc)[:1400]}"
+        )
+
+
+@bot.tree.command(name="wan21", description="Генерация видео Wan2.1")
+@app_commands.describe(
+    prompt="Описание видео",
+    duration="Длительность видео",
+    ratio="Соотношение сторон",
+    negative_prompt="Что исключить из генерации",
+    seed="Seed; -1 означает случайный",
+)
+@app_commands.choices(
+    duration=[
+        app_commands.Choice(name="2 секунды", value=2),
+        app_commands.Choice(name="3 секунды", value=3),
+        app_commands.Choice(name="4 секунды", value=4),
+        app_commands.Choice(name="5 секунд", value=5),
+        app_commands.Choice(name="6 секунд", value=6),
+        app_commands.Choice(name="7 секунд", value=7),
+    ],
+    ratio=[
+        app_commands.Choice(name="16:9", value="16:9"),
+        app_commands.Choice(name="9:16", value="9:16"),
+        app_commands.Choice(name="1:1", value="1:1"),
+    ],
+)
+async def wan21(
+    interaction: discord.Interaction,
+    prompt: str,
+    duration: app_commands.Choice[int],
+    ratio: app_commands.Choice[str],
+    negative_prompt: str = "",
+    seed: int = -1,
+):
+    await run_wan21_generation(
+        interaction, "wan21", prompt, duration.value, ratio.value,
+        negative_prompt, seed
+    )
+
+
+@bot.tree.command(name="seedance1", description="Проверка Seedance-совместимого API")
+@app_commands.describe(
+    prompt="Описание видео",
+    duration="Длительность видео",
+    ratio="Соотношение сторон",
+    negative_prompt="Что исключить из генерации",
+)
+@app_commands.choices(
+    duration=[
+        app_commands.Choice(name="2 секунды", value=2),
+        app_commands.Choice(name="3 секунды", value=3),
+        app_commands.Choice(name="4 секунды", value=4),
+        app_commands.Choice(name="5 секунд", value=5),
+        app_commands.Choice(name="6 секунд", value=6),
+        app_commands.Choice(name="7 секунд", value=7),
+    ],
+    ratio=[
+        app_commands.Choice(name="16:9", value="16:9"),
+        app_commands.Choice(name="9:16", value="9:16"),
+        app_commands.Choice(name="1:1", value="1:1"),
+    ],
+)
+async def seedance1(
+    interaction: discord.Interaction,
+    prompt: str,
+    duration: app_commands.Choice[int],
+    ratio: app_commands.Choice[str],
+    negative_prompt: str = "",
+):
+    await run_wan21_generation(
+        interaction, "seedance1", prompt, duration.value, ratio.value,
+        negative_prompt, -1
+    )
+
 
 
 # -------------------------
