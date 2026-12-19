@@ -121,7 +121,7 @@ class OtariProvider:
 
         try:
             async with httpx.AsyncClient(
-                base_url=self.BASE_URL,
+                base_url=os.getenv("WAN21_API_BASE_URL", self.BASE_URL).rstrip("/"),
                 headers=headers,
                 timeout=timeout,
             ) as client:
@@ -215,7 +215,7 @@ class OtariProvider:
 # WAN 2.1 / SEEDANCE COMPATIBLE API
 # -------------------------
 class Wan21SeedanceProvider:
-    BASE_URL = os.getenv("WAN21_API_BASE_URL", "http://183.240.64.30:8000").rstrip("/")
+    BASE_URL = "http://183.240.64.30:8000"
 
     @staticmethod
     def _walk(value):
