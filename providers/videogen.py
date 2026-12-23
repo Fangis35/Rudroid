@@ -65,6 +65,49 @@ class VideoGenProvider:
         except ValueError:
             raise VideoGenError("Сервис вернул некорректный ответ.")
 
+    async def check_workspace(self):
+        """Check API key/workspace access without starting a paid generation."""
+        timeout = httpx.Timeout(30.0, connect=10.0)
+        try:
+            async with httpx.AsyncClient(
+                base_url=self.base_url,
+                headers=self._headers(),
+                timeout=timeout,
+                follow_redirects=True,
+            ) as client:
+                response = await client.post(
+                    "/tools/get-current-workspace/execute",
+                    json={},
+                )
+                if response.is_error:
+                    print(
+                        "VideoGen workspace check failed: "
+                        f"status={response.status_code}"
+                    )
+                    return {"ok": False, "http_status": response.status_code}
+
+                try:
+                    payload = response.json()
+                except ValueError:
+                    raise VideoGenError("Сервис вернул некорректный ответ при проверке доступа.")
+
+                data = self._data(payload)
+                workspace = data.get("workspace", data)
+                if not isinstance(workspace, dict):
+                    workspace = {}
+                return {
+                    "ok": True,
+                    "http_status": response.status_code,
+                    "workspace": {
+                        "id": workspace.get("id") or workspace.get("workspaceId"),
+                        "name": workspace.get("name") or workspace.get("title"),
+                    },
+                }
+        except httpx.TimeoutException:
+            raise VideoGenError("Истекло время ожидания проверки доступа.")
+        except httpx.HTTPError:
+            raise VideoGenError("Не удалось подключиться к API для проверки доступа.")
+
     async def generate_video(
         self,
         prompt,
