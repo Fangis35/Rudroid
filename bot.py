@@ -512,7 +512,7 @@ class WhitelistTree(app_commands.CommandTree):
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         command = interaction.command
         command_name = command.name if command else ""
-        admin_commands = {"allowserver", "denyserver", "serverlist", "userlookup"}
+        admin_commands = {"allowserver", "denyserver", "serverlist", "userlookup", "videogencheck"}
 
         if command_name in admin_commands:
             if interaction.user.id != OWNER_ID:
@@ -3223,6 +3223,58 @@ async def seedance1(
     )
 
 
+
+
+# -------------------------
+# VIDEO GENERATION API DIAGNOSTIC
+# -------------------------
+@bot.tree.command(
+    name="videogencheck",
+    description="Проверить доступ к рабочему пространству генерации без запуска видео",
+)
+async def videogencheck_command(interaction: discord.Interaction):
+    await interaction.response.defer(ephemeral=True, thinking=True)
+    try:
+        result = await videogen_provider.check_workspace()
+        status = result.get("http_status")
+        if result.get("ok"):
+            workspace = result.get("workspace") or {}
+            name = workspace.get("name") or workspace.get("title") or "не указано"
+            workspace_id = workspace.get("id") or workspace.get("workspaceId") or "не указан"
+            await interaction.followup.send(
+                "**Проверка доступа пройдена**\\n"
+                f"HTTP: **{status}**\\n"
+                f"Рабочее пространство: **{str(name)[:120]}**\\n"
+                f"ID: \`{str(workspace_id)[:120]}\`\\n"
+                "Генерация не запускалась, кредиты не расходовались.",
+                ephemeral=True,
+            )
+        else:
+            details = {
+                401: "Ключ не принят. Проверь PLAYCUT_API_KEY в переменных окружения.",
+                403: "Ключ распознан, но ему запрещён доступ к рабочему пространству или этой операции.",
+                404: "Операция не найдена по текущему Endpoint. Возможно, выбран не тот адрес API.",
+                429: "Сработало ограничение частоты запросов.",
+            }
+            explanation = details.get(status, "Сервис вернул ошибку при проверке доступа.")
+            await interaction.followup.send(
+                "**Проверка доступа не пройдена**\\n"
+                f"HTTP: **{status or 'нет ответа'}**\\n"
+                f"{explanation}\\n"
+                "Генерация не запускалась, кредиты не расходовались.",
+                ephemeral=True,
+            )
+    except VideoGenError as exc:
+        await interaction.followup.send(
+            f"**Проверка не выполнена:** {str(exc)[:500]}",
+            ephemeral=True,
+        )
+    except Exception as exc:
+        print(f"VideoGen workspace diagnostic failed: {type(exc).__name__}")
+        await interaction.followup.send(
+            "Не удалось выполнить проверку. Подробности доступны в консоли хостинга.",
+            ephemeral=True,
+        )
 
 
 # -------------------------
