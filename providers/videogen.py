@@ -80,8 +80,8 @@ class VideoGenProvider:
     ):
         if not prompt or not prompt.strip():
             raise VideoGenError("Промпт не может быть пустым.")
-        if duration not in range(1, 16):
-            raise VideoGenError("Длительность должна быть от 1 до 15 секунд.")
+        if duration not in range(4, 16):
+            raise VideoGenError("Длительность должна быть от 4 до 15 секунд.")
         if resolution not in ("480p", "720p"):
             raise VideoGenError("Доступное качество: 480p или 720p.")
         if aspect_ratio not in ("16:9", "9:16", "1:1", "4:3", "3:4", "21:9"):
