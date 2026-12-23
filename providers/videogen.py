@@ -41,9 +41,22 @@ class VideoGenProvider:
                 json=body,
             )
             if response.is_error:
-                raise VideoGenError(
-                    "Не удалось выполнить запрос. Проверь параметры и доступность генерации."
+                status = response.status_code
+                # Never expose raw provider responses, URLs, or credentials in Discord.
+                safe_errors = {
+                    400: "Сервер отклонил параметры запроса (400). Возможно, выбранная модель не поддерживает эти настройки.",
+                    401: "Ключ доступа не принят (401). Проверь PLAYCUT_API_KEY в переменных окружения.",
+                    403: "У ключа нет доступа к выбранному рабочему пространству (403).",
+                    404: "Запрошенная операция не найдена (404). Проверь адрес API и доступность операции.",
+                    429: "Превышен лимит запросов или одновременных генераций (429).",
+                    501: "Эта операция пока не подключена на сервере (501).",
+                }
+                message = safe_errors.get(
+                    status,
+                    f"Сервер вернул ошибку HTTP {status}.",
                 )
+                print(f"Video generation request failed: tool={name}, status={status}")
+                raise VideoGenError(message)
             return self._data(response.json())
         except httpx.TimeoutException:
             raise VideoGenError("Истекло время ожидания ответа.")
