@@ -80,16 +80,36 @@ class VideoGenProvider:
                     json={},
                 )
                 if response.is_error:
+                    raw_body = response.text[:1600]
+                    if self.api_key:
+                        raw_body = raw_body.replace(self.api_key, "[СКРЫТО]")
                     print(
                         "VideoGen workspace check failed: "
-                        f"status={response.status_code}"
+                        f"status={response.status_code}; "
+                        f"body={raw_body[:1200]}"
                     )
-                    return {"ok": False, "http_status": response.status_code}
+                    return {
+                        "ok": False,
+                        "http_status": response.status_code,
+                        "response_body": raw_body[:1200] or "(пустое тело ответа)",
+                        "content_type": response.headers.get("content-type", "не указан"),
+                        "api_endpoint": self.base_url,
+                    }
 
                 try:
                     payload = response.json()
                 except ValueError:
-                    raise VideoGenError("Сервис вернул некорректный ответ при проверке доступа.")
+                    raw_body = response.text[:1200]
+                    if self.api_key:
+                        raw_body = raw_body.replace(self.api_key, "[СКРЫТО]")
+                    return {
+                        "ok": True,
+                        "http_status": response.status_code,
+                        "response_body": raw_body,
+                        "content_type": response.headers.get("content-type", "не указан"),
+                        "api_endpoint": self.base_url,
+                        "workspace": {},
+                    }
 
                 data = self._data(payload)
                 workspace = data.get("workspace", data)
