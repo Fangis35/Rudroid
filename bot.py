@@ -3237,40 +3237,50 @@ async def videogencheck_command(interaction: discord.Interaction):
     try:
         result = await videogen_provider.check_workspace()
         status = result.get("http_status")
+        endpoint = result.get("api_endpoint") or videogen_provider.base_url
+        body = str(result.get("response_body") or "(тело ответа отсутствует)")
+        body = body.replace(videogen_provider.api_key, "[СКРЫТО]") if videogen_provider.api_key else body
+        body = body.replace("`", "'")[:1100]
+        content_type = result.get("content_type", "не указан")
+
         if result.get("ok"):
             workspace = result.get("workspace") or {}
             name = workspace.get("name") or workspace.get("title") or "не указано"
             workspace_id = workspace.get("id") or workspace.get("workspaceId") or "не указан"
-            await interaction.followup.send(
+            heading = (
                 "**Проверка доступа пройдена**\n"
                 f"HTTP: **{status}**\n"
                 f"Рабочее пространство: **{str(name)[:120]}**\n"
                 f"ID: `{str(workspace_id)[:120]}`\n"
-                "Генерация не запускалась, кредиты не расходовались.",
-                ephemeral=True,
             )
         else:
             details = {
                 401: "Ключ не принят. Проверь PLAYCUT_API_KEY в переменных окружения.",
                 403: "Ключ распознан, но ему запрещён доступ к рабочему пространству или этой операции.",
-                404: "Операция не найдена по текущему Endpoint. Возможно, выбран не тот адрес API.",
+                404: "Операция не найдена по текущему Endpoint.",
                 429: "Сработало ограничение частоты запросов.",
             }
-            explanation = details.get(status, "Сервис вернул ошибку при проверке доступа.")
-            await interaction.followup.send(
+            heading = (
                 "**Проверка доступа не пройдена**\n"
                 f"HTTP: **{status or 'нет ответа'}**\n"
-                f"{explanation}\n"
-                "Генерация не запускалась, кредиты не расходовались.",
-                ephemeral=True,
+                f"{details.get(status, 'Сервис вернул ошибку при проверке доступа.')}\n"
             )
+
+        message = (
+            heading
+            + f"Endpoint: `{endpoint[:250]}`\n"
+            + f"Content-Type: `{content_type[:100]}`\n"
+            + f"Ответ API:\n```json\n{body}\n```\n"
+            + "Генерация не запускалась, кредиты не расходовались."
+        )
+        await interaction.followup.send(message[:1950], ephemeral=True)
     except VideoGenError as exc:
         await interaction.followup.send(
             f"**Проверка не выполнена:** {str(exc)[:500]}",
             ephemeral=True,
         )
     except Exception as exc:
-        print(f"VideoGen workspace diagnostic failed: {type(exc).__name__}")
+        print(f"VideoGen workspace diagnostic failed: {type(exc).__name__}: {str(exc)[:500]}")
         await interaction.followup.send(
             "Не удалось выполнить проверку. Подробности доступны в консоли хостинга.",
             ephemeral=True,
