@@ -542,6 +542,25 @@ class WhitelistTree(app_commands.CommandTree):
 
 class MyBot(commands.Bot):
     async def setup_hook(self):
+        # Определяем внешний исходящий IP хостинга для возможного IP allowlist API.
+        try:
+            async with httpx.AsyncClient(
+                timeout=httpx.Timeout(10.0, connect=5.0),
+                follow_redirects=True,
+            ) as ip_client:
+                ip_response = await ip_client.get("https://api.ipify.org")
+                ip_response.raise_for_status()
+                outbound_ip = ip_response.text.strip()
+                if outbound_ip and len(outbound_ip) <= 64:
+                    print(f"Внешний IP сервера (egress): {outbound_ip}")
+                else:
+                    print("Не удалось определить внешний IP сервера: неожиданный ответ.")
+        except Exception as ip_error:
+            print(
+                "Не удалось определить внешний IP сервера: "
+                f"{type(ip_error).__name__}: {str(ip_error)[:250]}"
+            )
+
         commands_list = self.tree.get_commands()
 
         print("КОМАНДЫ В ДЕРЕВЕ:")
