@@ -163,7 +163,12 @@ class VideoGenProvider:
                 if parsed.scheme != "https" or not parsed.netloc:
                     raise VideoGenError("Получен некорректный адрес файла.")
 
-                file_response = await client.get(download_url)
+                # Signed download URLs are fetched without forwarding the API key.
+                async with httpx.AsyncClient(
+                    timeout=httpx.Timeout(240.0, connect=30.0),
+                    follow_redirects=True,
+                ) as download_client:
+                    file_response = await download_client.get(download_url)
                 if file_response.is_error or not file_response.content:
                     raise VideoGenError("Не удалось скачать готовое видео.")
                 return file_response.content
