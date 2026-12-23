@@ -2576,18 +2576,18 @@ async def run_vivago_seedance(
         await send_long_text(
             interaction,
             prompt,
-            prefix="**Использованный промпт:**\\n",
+            prefix="**Использованный промпт:**\n",
         )
         if last_diagnostic:
             await interaction.followup.send(
-                "**Диагностика завершённой генерации**\\n"
+                "**Диагностика завершённой генерации**\n"
                 + last_diagnostic[:1700]
             )
 
     except VivagoError as e:
         error_text = str(e)
         if last_diagnostic and "Диагностика:" not in error_text:
-            error_text += "\\n\\nПоследний статус задачи:\\n" + last_diagnostic
+            error_text += "\n\nПоследний статус задачи:\n" + last_diagnostic
         await progress_message.edit(
             content=f"**Ошибка Сервис генерации:** {error_text[:1800]}"
         )
@@ -3242,10 +3242,10 @@ async def videogencheck_command(interaction: discord.Interaction):
             name = workspace.get("name") or workspace.get("title") or "не указано"
             workspace_id = workspace.get("id") or workspace.get("workspaceId") or "не указан"
             await interaction.followup.send(
-                "**Проверка доступа пройдена**\\n"
-                f"HTTP: **{status}**\\n"
-                f"Рабочее пространство: **{str(name)[:120]}**\\n"
-                f"ID: \`{str(workspace_id)[:120]}\`\\n"
+                "**Проверка доступа пройдена**\n"
+                f"HTTP: **{status}**\n"
+                f"Рабочее пространство: **{str(name)[:120]}**\n"
+                f"ID: `{str(workspace_id)[:120]}`\n"
                 "Генерация не запускалась, кредиты не расходовались.",
                 ephemeral=True,
             )
@@ -3258,9 +3258,9 @@ async def videogencheck_command(interaction: discord.Interaction):
             }
             explanation = details.get(status, "Сервис вернул ошибку при проверке доступа.")
             await interaction.followup.send(
-                "**Проверка доступа не пройдена**\\n"
-                f"HTTP: **{status or 'нет ответа'}**\\n"
-                f"{explanation}\\n"
+                "**Проверка доступа не пройдена**\n"
+                f"HTTP: **{status or 'нет ответа'}**\n"
+                f"{explanation}\n"
                 "Генерация не запускалась, кредиты не расходовались.",
                 ephemeral=True,
             )
