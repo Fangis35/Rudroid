@@ -27,6 +27,7 @@ from providers.minimax import MiniMaxProvider, MiniMaxError
 from providers.qwen_image import QwenImageProvider, QwenImageError
 from providers.vivago import VivagoProvider, VivagoError
 from providers.uvera import UveraProvider, UveraError
+from providers.videogen import VideoGenProvider, VideoGenError
 
 
 # -------------------------
@@ -3202,6 +3203,141 @@ async def seedance1(
         negative_prompt, -1
     )
 
+
+
+
+# -------------------------
+# VIDEO GENERATION
+# -------------------------
+videogen_provider = VideoGenProvider()
+
+
+@app_commands.choices(
+    model=[
+        app_commands.Choice(name="Veo 3.1", value="veo-3.1-generate-preview"),
+        app_commands.Choice(name="HappyHorse 1.1", value="happyhorse-1.1"),
+        app_commands.Choice(name="Seedance 2.0", value="seedance-2.0"),
+        app_commands.Choice(name="Grok Imagine Video", value="grok-imagine-video"),
+        app_commands.Choice(name="Wan 2.7", value="wan-2.7"),
+    ],
+    duration=[
+        app_commands.Choice(name=f"{n} сек.", value=n)
+        for n in range(1, 16)
+    ],
+    aspect_ratio=[
+        app_commands.Choice(name="16:9", value="16:9"),
+        app_commands.Choice(name="9:16", value="9:16"),
+        app_commands.Choice(name="1:1", value="1:1"),
+        app_commands.Choice(name="4:3", value="4:3"),
+        app_commands.Choice(name="3:4", value="3:4"),
+        app_commands.Choice(name="21:9", value="21:9"),
+    ],
+    resolution=[
+        app_commands.Choice(name="480p", value="480p"),
+        app_commands.Choice(name="720p", value="720p"),
+    ],
+)
+@bot.tree.command(
+    name="videogen",
+    description="Создать видео по тексту или изображению",
+)
+@app_commands.describe(
+    prompt="Описание видео",
+    model="Модель генерации",
+    duration="Длительность видео",
+    aspect_ratio="Соотношение сторон",
+    resolution="Качество видео",
+    image_asset_id="ID изображения, заранее добавленного в библиотеку",
+    audio_asset_id="Необязательный ID аудиореференса",
+    negative_prompt="Что исключить из генерации",
+    seed="Число для воспроизводимой генерации; -1 — случайное",
+)
+async def videogen_command(
+    interaction: discord.Interaction,
+    prompt: str,
+    model: app_commands.Choice[str],
+    duration: app_commands.Choice[int],
+    aspect_ratio: app_commands.Choice[str],
+    resolution: app_commands.Choice[str],
+    image_asset_id: str = None,
+    audio_asset_id: str = None,
+    negative_prompt: str = "",
+    seed: int = -1,
+):
+    if not prompt.strip():
+        await interaction.response.send_message(
+            "Описание видео не может быть пустым.",
+            ephemeral=True,
+        )
+        return
+
+    if image_asset_id and len(image_asset_id) > 160:
+        await interaction.response.send_message(
+            "Некорректный ID изображения.",
+            ephemeral=True,
+        )
+        return
+
+    if audio_asset_id and len(audio_asset_id) > 160:
+        await interaction.response.send_message(
+            "Некорректный ID аудио.",
+            ephemeral=True,
+        )
+        return
+
+    await interaction.response.defer(thinking=True)
+
+    progress = await interaction.followup.send(
+        "**Генерация видео**\nПодготавливаем задачу...",
+        wait=True,
+    )
+
+    async def update_progress(status):
+        labels = {
+            "PENDING": "Задача создана, ожидаем запуска",
+            "QUEUED": "Задача в очереди",
+            "PROCESSING": "Видео генерируется",
+            "RUNNING": "Видео генерируется",
+            "COMPLETED": "Генерация завершена, получаем файл",
+        }
+        await progress.edit(
+            content=f"**Генерация видео**\n{labels.get(status, 'Статус: ' + status[:50])}"
+        )
+
+    try:
+        video_bytes = await videogen_provider.generate_video(
+            prompt=prompt,
+            model=model.value,
+            duration=duration.value,
+            aspect_ratio=aspect_ratio.value,
+            resolution=resolution.value,
+            image_asset_id=image_asset_id,
+            audio_asset_id=audio_asset_id,
+            negative_prompt=negative_prompt,
+            seed=seed,
+            on_status=update_progress,
+        )
+
+        await progress.edit(content="**Видео готово! Отправляем файл...**")
+        await send_video_or_link(
+            interaction,
+            video_bytes,
+            "generated_video.mp4",
+            "Видео готово!",
+        )
+        await send_long_text(
+            interaction,
+            prompt,
+            prefix="**Использованный промпт:**\n",
+        )
+        await progress.edit(content="**Генерация завершена!**")
+
+    except VideoGenError as exc:
+        await progress.edit(content=f"**Не удалось создать видео:** {str(exc)[:700]}")
+    except discord.HTTPException:
+        await progress.edit(content="**Не удалось отправить видео в Discord.**")
+    except Exception:
+        await progress.edit(content="**Произошла непредвиденная ошибка генерации.**")
 
 
 # -------------------------
