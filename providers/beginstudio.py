@@ -689,6 +689,32 @@ class BeginStudioProvider:
                 return url
         return None
 
+    @staticmethod
+    def _job_shape(value: Any, depth: int = 0) -> Any:
+        """Возвращает только структуру ответа, не значения токенов/URL/пользовательских данных."""
+        if depth >= 6:
+            return "<max-depth>"
+        if isinstance(value, dict):
+            return {
+                str(key)[:100]: BeginStudioProvider._job_shape(item, depth + 1)
+                for key, item in list(value.items())[:80]
+            }
+        if isinstance(value, list):
+            sample = [
+                BeginStudioProvider._job_shape(item, depth + 1)
+                for item in value[:5]
+            ]
+            return {"<list_length>": len(value), "<sample>": sample}
+        if value is None:
+            return None
+        if isinstance(value, bool):
+            return "<bool>"
+        if isinstance(value, (int, float)):
+            return "<number>"
+        if isinstance(value, str):
+            return "<string>"
+        return f"<{type(value).__name__}>"
+
     def generate_video(
         self,
         prompt: str,
@@ -714,6 +740,15 @@ class BeginStudioProvider:
 
         job = self.wait_for_job(job_id, on_status=on_status)
         url = self.extract_video_url(job)
+        if not url:
+            try:
+                shape = self._job_shape(job)
+                print(
+                    "[BEGIN_JOB_SHAPE] "
+                    + json.dumps(shape, ensure_ascii=False, separators=(",", ":"))[:12000]
+                )
+            except Exception as diagnostic_error:
+                print(f"[BEGIN_JOB_SHAPE_ERROR] {type(diagnostic_error).__name__}")
         return {
             "id": job_id,
             "status": job.get("status"),
