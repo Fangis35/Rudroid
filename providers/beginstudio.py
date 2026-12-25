@@ -636,35 +636,57 @@ class BeginStudioProvider:
 
     @staticmethod
     def extract_video_url(job: dict) -> Optional[str]:
-        result = job.get("result") or {}
-        if isinstance(result, dict):
-            for key in (
-                "url",
-                "video_url",
-                "videoUrl",
-                "download_url",
-                "downloadUrl",
-                "output_url",
-                "file_url",
+        """Ищет ссылку на итоговое видео в разных вариантах структуры job API."""
+        preferred = (
+            "video_url", "videoUrl", "download_url", "downloadUrl",
+            "output_url", "outputUrl", "file_url", "fileUrl",
+            "play_url", "playUrl", "uri",
+        )
+        seen = set()
+        candidates = []
+
+        def walk(value: Any, parent_key: str = "") -> None:
+            if isinstance(value, dict):
+                # Сначала проверяем поля с наиболее вероятными именами.
+                for key in preferred:
+                    item = value.get(key)
+                    if isinstance(item, str) and item.startswith(("https://", "http://")):
+                        candidates.append((key, item))
+                for key, item in value.items():
+                    if isinstance(item, (dict, list)):
+                        walk(item, str(key).lower())
+                    elif isinstance(item, str) and item.startswith(("https://", "http://")):
+                        candidates.append((str(key).lower(), item))
+            elif isinstance(value, list):
+                for item in value:
+                    walk(item, parent_key)
+
+        walk(job)
+        # Убираем дубликаты, сохраняя порядок.
+        unique = []
+        for key, url in candidates:
+            if url not in seen:
+                seen.add(url)
+                unique.append((key, url))
+
+        # Ссылки с явной привязкой к видео/результату имеют приоритет.
+        for key, url in unique:
+            low = key.lower()
+            if any(word in low for word in ("video", "download", "output", "play", "file")):
+                return url
+
+        # Затем — типичные прямые видеофайлы.
+        for _, url in unique:
+            path = url.split("?", 1)[0].lower()
+            if path.endswith((".mp4", ".mov", ".webm", ".m4v")):
+                return url
+
+        # Последний вариант: поле result/output может содержать URL под общим ключом.
+        for key, url in unique:
+            if key in ("url", "uri", "src", "href") and not any(
+                word in url.split("?", 1)[0].lower() for word in (".jpg", ".jpeg", ".png", ".webp", ".mp3", ".wav")
             ):
-                v = result.get(key)
-                if isinstance(v, str) and v.startswith("http"):
-                    return v
-            for key in ("outputs", "assets", "files", "videos", "media"):
-                items = result.get(key)
-                if isinstance(items, list):
-                    for item in items:
-                        if isinstance(item, str) and item.startswith("http"):
-                            return item
-                        if isinstance(item, dict):
-                            for k in ("url", "video_url", "videoUrl", "download_url"):
-                                v = item.get(k)
-                                if isinstance(v, str) and v.startswith("http"):
-                                    return v
-        for key in ("video_url", "videoUrl", "url"):
-            v = job.get(key)
-            if isinstance(v, str) and v.startswith("http"):
-                return v
+                return url
         return None
 
     def generate_video(
