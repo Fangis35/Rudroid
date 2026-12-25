@@ -698,6 +698,7 @@ async def send_video_or_link(
     filename: str,
     content: str = "Видео готово!",
     source_url: str = None,
+    hide_service_names: bool = False,
 ) -> str:
     if not video_bytes:
         raise RuntimeError("Нельзя отправить пустой видеофайл.")
@@ -728,20 +729,28 @@ async def send_video_or_link(
     errors = []
     try:
         url = await upload_video_to_catbox(video_bytes, filename)
-        await interaction.followup.send(
-            content=f"{content}\nФайл слишком большой для Discord ({size_mb:.2f} МБ). "
-                    f"Видео загружено на Catbox: {url}",
+        upload_message = (
+            f"{content}\nФайл слишком большой для Discord ({size_mb:.2f} МБ). "
+            f"Ссылка на готовое видео: {url}"
+            if hide_service_names else
+            f"{content}\nФайл слишком большой для Discord ({size_mb:.2f} МБ). "
+            f"Видео загружено на Catbox: {url}"
         )
+        await interaction.followup.send(content=upload_message)
         return "catbox"
     except Exception as exc:
         errors.append(f"Catbox: {type(exc).__name__}: {str(exc)[:350]}")
 
     try:
         url = await upload_video_to_fal(video_bytes, filename)
-        await interaction.followup.send(
-            content=f"{content}\nФайл слишком большой для Discord ({size_mb:.2f} МБ). "
-                    f"Резервная загрузка fal.ai: {url}",
+        upload_message = (
+            f"{content}\nФайл слишком большой для Discord ({size_mb:.2f} МБ). "
+            f"Ссылка на готовое видео: {url}"
+            if hide_service_names else
+            f"{content}\nФайл слишком большой для Discord ({size_mb:.2f} МБ). "
+            f"Резервная загрузка fal.ai: {url}"
         )
+        await interaction.followup.send(content=upload_message)
         return "fal"
     except Exception as exc:
         errors.append(f"fal.ai: {type(exc).__name__}: {str(exc)[:350]}")
@@ -3120,6 +3129,7 @@ async def newprovik_command(
             video_bytes,
             "generated_video.mp4",
             "**Видео готово!**",
+            hide_service_names=True,
         )
         await send_long_text(
             interaction,
