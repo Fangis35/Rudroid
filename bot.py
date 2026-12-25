@@ -3018,135 +3018,75 @@ async def stockimgcheck(interaction: discord.Interaction):
         app_commands.Choice(name="HappyWAN", value="happywan"),
         app_commands.Choice(name="OmniHuman 2.0", value="omnihuman-2-0"),
     ],
-    duration=[
-        app_commands.Choice(name="5 секунд", value=5),
-        app_commands.Choice(name="10 секунд", value=10),
-        app_commands.Choice(name="15 секунд", value=15),
-        app_commands.Choice(name="20 секунд", value=20),
-        app_commands.Choice(name="25 секунд", value=25),
-        app_commands.Choice(name="30 секунд", value=30),
-    ],
-    resolution=[
-        app_commands.Choice(name="720p", value="720p"),
-        app_commands.Choice(name="1080p", value="1080p"),
-    ],
-    aspect_ratio=[
-        app_commands.Choice(name="16:9", value="16:9"),
-        app_commands.Choice(name="9:16", value="9:16"),
-        app_commands.Choice(name="1:1", value="1:1"),
-        app_commands.Choice(name="4:3", value="4:3"),
-        app_commands.Choice(name="3:4", value="3:4"),
-    ],
+    duration=[app_commands.Choice(name=f"{n} секунд", value=n) for n in (5,10,15,20,25,30)],
+    resolution=[app_commands.Choice(name="720p", value="720p"), app_commands.Choice(name="1080p", value="1080p")],
+    aspect_ratio=[app_commands.Choice(name=x, value=x) for x in ("16:9","9:16","1:1","4:3","3:4")],
 )
-@bot.tree.command(
-    name="newprovik",
-    description="Создать видео",
-)
+@bot.tree.command(name="newprovik", description="Создать видео")
 @app_commands.describe(
-    prompt="Описание видео",
-    model="Модель генерации",
-    duration="Длительность видео",
-    resolution="Качество видео",
-    aspect_ratio="Соотношение сторон",
-    generate_audio="Генерировать звук",
+    prompt="Описание видео", model="Модель генерации", duration="Длительность видео",
+    resolution="Качество видео", aspect_ratio="Соотношение сторон", generate_audio="Генерировать звук",
+    photo1="Фото 1", photo2="Фото 2", photo3="Фото 3", photo4="Фото 4", photo5="Фото 5",
+    video1="Видео 1", video2="Видео 2", audio1="Аудио 1",
 )
 async def newprovik_command(
-    interaction: discord.Interaction,
-    prompt: str,
-    model: app_commands.Choice[str],
-    duration: app_commands.Choice[int],
-    resolution: app_commands.Choice[str],
-    aspect_ratio: app_commands.Choice[str],
-    generate_audio: bool = True,
+    interaction: discord.Interaction, prompt: str, model: app_commands.Choice[str],
+    duration: app_commands.Choice[int], resolution: app_commands.Choice[str],
+    aspect_ratio: app_commands.Choice[str], generate_audio: bool = True,
+    photo1: discord.Attachment = None, photo2: discord.Attachment = None,
+    photo3: discord.Attachment = None, photo4: discord.Attachment = None,
+    photo5: discord.Attachment = None, video1: discord.Attachment = None,
+    video2: discord.Attachment = None, audio1: discord.Attachment = None,
 ):
     if not prompt.strip():
-        await interaction.response.send_message(
-            "Описание видео не может быть пустым.",
-            ephemeral=True,
-        )
+        await interaction.response.send_message("Описание видео не может быть пустым.", ephemeral=True)
         return
-
+    photos=[x for x in (photo1,photo2,photo3,photo4,photo5) if x]
+    videos=[x for x in (video1,video2) if x]
+    audios=[x for x in (audio1,) if x]
+    if model.value in ("minimax-h3","seedance-1-5-pro") and (photos or videos or audios):
+        await interaction.response.send_message("Эта модель не поддерживает референсы.", ephemeral=True)
+        return
+    if audios and not photos:
+        await interaction.response.send_message("Для аудио-референса добавь хотя бы одно фото.", ephemeral=True)
+        return
+    attachments=[(x,"reference_image") for x in photos]+[(x,"reference_video") for x in videos]+[(x,"reference_audio") for x in audios]
     await interaction.response.defer(thinking=True)
-    progress = await interaction.followup.send(
-        "**Подготавливаю генерацию…**",
-        wait=True,
-    )
-
+    progress=await interaction.followup.send("**Подготавливаю генерацию…**",wait=True)
     try:
-        provider = BeginStudioProvider()
-        loop = asyncio.get_running_loop()
-        last_status = {"value": None}
-
-        def update_status(status, job):
-            status = str(status or "processing").upper()
-            if status == last_status["value"]:
-                return
-            last_status["value"] = status
-            labels = {
-                "CREATED": "Задача создана",
-                "PENDING": "Ожидает запуска",
-                "QUEUED": "В очереди",
-                "PROCESSING": "Видео генерируется",
-                "RUNNING": "Видео генерируется",
-                "COMPLETED": "Генерация завершена, получаю файл",
-                "SUCCEEDED": "Генерация завершена, получаю файл",
-                "FAILED": "Ошибка генерации",
-            }
-            future = asyncio.run_coroutine_threadsafe(
-                progress.edit(
-                    content=f"**Генерация видео**\nСтатус: **{labels.get(status, 'Обработка')}**"
-                ),
-                loop,
-            )
-            future.add_done_callback(
-                lambda f: f.exception() if not f.cancelled() else None
-            )
-
-        result = await asyncio.to_thread(
-            provider.generate_video,
-            prompt=prompt,
-            model=model.value,
-            duration=duration.value,
-            resolution=resolution.value,
-            aspect_ratio=aspect_ratio.value,
-            fps=24,
-            watermark=False,
-            generate_audio=generate_audio,
-            prompt_enhancement_mode="OFF",
-            on_status=update_status,
-        )
-
-        video_url = result.get("video_url")
-        if not video_url:
-            raise BeginStudioError(
-                "Не удалось получить готовый видеофайл."
-            )
-
-        video_bytes = await download_video_url(video_url)
+        provider=BeginStudioProvider()
+        reference_assets=[]
+        for n,(attachment,purpose) in enumerate(attachments,1):
+            await progress.edit(content=f"**Загружаю референсы…** ({n}/{len(attachments)})")
+            raw=await attachment.read()
+            mime=(attachment.content_type or "application/octet-stream").split(";")[0].lower()
+            prefix={"reference_image":"image/","reference_video":"video/","reference_audio":"audio/"}[purpose]
+            if not mime.startswith(prefix):
+                raise BeginStudioError(f"Неверный тип файла {attachment.filename}: {mime}")
+            if len(raw)>25*1024*1024:
+                raise BeginStudioError(f"Файл {attachment.filename} больше 25 МБ.")
+            reference_assets.append(await asyncio.to_thread(provider.upload_reference_asset,attachment.filename,mime,raw,purpose))
+        loop=asyncio.get_running_loop()
+        last={"value":None}
+        def update_status(status,job):
+            status=str(status or "processing").upper()
+            if status==last["value"]: return
+            last["value"]=status
+            labels={"CREATED":"Задача создана","PENDING":"Ожидает запуска","QUEUED":"В очереди","PROCESSING":"Видео генерируется","RUNNING":"Видео генерируется","COMPLETED":"Получаю готовый файл","SUCCEEDED":"Получаю готовый файл","FAILED":"Ошибка"}
+            future=asyncio.run_coroutine_threadsafe(progress.edit(content=f"**Генерация видео**\nСтатус: **{labels.get(status,'Обработка')}**"),loop)
+            future.add_done_callback(lambda f:f.exception() if not f.cancelled() else None)
+        result=await asyncio.to_thread(provider.generate_video,prompt=prompt,model=model.value,duration=duration.value,resolution=resolution.value,aspect_ratio=aspect_ratio.value,fps=24,watermark=False,generate_audio=generate_audio,prompt_enhancement_mode="OFF",reference_assets=reference_assets,on_status=update_status)
+        video_url=result.get("video_url")
+        if not video_url: raise BeginStudioError("Не удалось получить готовый видеофайл.")
+        video_bytes=await download_video_url(video_url)
         await progress.edit(content="**Видео готово! Отправляю файл…**")
-        await send_video_or_link(
-            interaction,
-            video_bytes,
-            "generated_video.mp4",
-            "**Видео готово!**",
-            hide_service_names=True,
-        )
-        await send_long_text(
-            interaction,
-            prompt,
-            prefix="**Использованный промпт:**\n",
-        )
+        await send_video_or_link(interaction,video_bytes,"generated_video.mp4","**Видео готово!**",hide_service_names=True)
+        await send_long_text(interaction,prompt,prefix="**Использованный промпт:**\n")
         await progress.edit(content="**Генерация завершена!**")
-
-    except BeginStudioError as exc:
-        await progress.edit(content="**Не удалось выполнить генерацию. Проверь настройки подключения и серверные логи.**")
-    except discord.HTTPException as exc:
-        await progress.edit(content="**Не удалось отправить видео в Discord.**")
     except Exception as exc:
-        print(f"Begin Studio error: {type(exc).__name__}: {str(exc)[:900]}")
-        await progress.edit(
-            content="**Произошла ошибка генерации. Подробности доступны в серверных логах.**"
-        )
+        import traceback
+        print(f"[BEGIN_NEWPROVIK_ERROR] {type(exc).__name__}: {str(exc)}\n{traceback.format_exc()}")
+        await progress.edit(content="**Ошибка генерации или загрузки референсов. Полная диагностика отправлена в логи сервера.**")
 
 
 # -------------------------
