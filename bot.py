@@ -3000,19 +3000,22 @@ async def stockimgcheck(interaction: discord.Interaction):
 # -------------------------
 @app_commands.choices(
     model=[
-        app_commands.Choice(name="Seedance 2.5", value="dreamina-seedance-2-5"),
-        app_commands.Choice(name="Seedance 2.0", value="dreamina-seedance-2-0"),
-        app_commands.Choice(name="Seedance 2.0 Fast", value="dreamina-seedance-2-0-fast"),
-        app_commands.Choice(name="Seedance 2.0 Mini", value="dreamina-seedance-2-0-mini"),
-        app_commands.Choice(name="MiniMax H3", value="minimax-h3"),
-        app_commands.Choice(name="Seedance 1.5 Pro", value="seedance-1-5-pro"),
-        app_commands.Choice(name="HappyWAN", value="happywan"),
-        app_commands.Choice(name="OmniHuman 2.0", value="omnihuman-2-0"),
+        app_commands.Choice(name="Модель 1", value="dreamina-seedance-2-5"),
+        app_commands.Choice(name="Модель 2", value="dreamina-seedance-2-0"),
+        app_commands.Choice(name="Модель 3", value="dreamina-seedance-2-0-fast"),
+        app_commands.Choice(name="Модель 4", value="dreamina-seedance-2-0-mini"),
+        app_commands.Choice(name="Модель 5", value="minimax-h3"),
+        app_commands.Choice(name="Модель 6", value="seedance-1-5-pro"),
+        app_commands.Choice(name="Модель 7", value="happywan"),
+        app_commands.Choice(name="Модель 8", value="omnihuman-2-0"),
     ],
     duration=[
         app_commands.Choice(name="5 секунд", value=5),
         app_commands.Choice(name="10 секунд", value=10),
         app_commands.Choice(name="15 секунд", value=15),
+        app_commands.Choice(name="20 секунд", value=20),
+        app_commands.Choice(name="25 секунд", value=25),
+        app_commands.Choice(name="30 секунд", value=30),
     ],
     resolution=[
         app_commands.Choice(name="720p", value="720p"),
@@ -3027,8 +3030,8 @@ async def stockimgcheck(interaction: discord.Interaction):
     ],
 )
 @bot.tree.command(
-    name="beginstudio",
-    description="Создать видео через Begin Studio",
+    name="newprovik",
+    description="Создать видео",
 )
 @app_commands.describe(
     prompt="Описание видео",
@@ -3038,7 +3041,7 @@ async def stockimgcheck(interaction: discord.Interaction):
     aspect_ratio="Соотношение сторон",
     generate_audio="Генерировать звук",
 )
-async def beginstudio_command(
+async def newprovik_command(
     interaction: discord.Interaction,
     prompt: str,
     model: app_commands.Choice[str],
@@ -3056,7 +3059,7 @@ async def beginstudio_command(
 
     await interaction.response.defer(thinking=True)
     progress = await interaction.followup.send(
-        "**Begin Studio**\nПодготавливаю генерацию…",
+        "**Подготавливаю генерацию…**",
         wait=True,
     )
 
@@ -3082,7 +3085,7 @@ async def beginstudio_command(
             }
             future = asyncio.run_coroutine_threadsafe(
                 progress.edit(
-                    content=f"**Begin Studio — {model.name}**\nСтатус: **{labels.get(status, status[:60])}**"
+                    content=f"**Генерация видео**\nСтатус: **{labels.get(status, 'Обработка')}**"
                 ),
                 loop,
             )
@@ -3107,33 +3110,32 @@ async def beginstudio_command(
         video_url = result.get("video_url")
         if not video_url:
             raise BeginStudioError(
-                f"Задача завершилась, но ссылка на видео отсутствует. ID: {result.get('id', 'неизвестен')}"
+                "Не удалось получить готовый видеофайл."
             )
 
         video_bytes = await download_video_url(video_url)
-        await progress.edit(content="**Begin Studio — видео готово! Отправляю файл…**")
+        await progress.edit(content="**Видео готово! Отправляю файл…**")
         await send_video_or_link(
             interaction,
             video_bytes,
-            "beginstudio_video.mp4",
-            "**Begin Studio — видео готово!**",
-            source_url=video_url,
+            "generated_video.mp4",
+            "**Видео готово!**",
         )
         await send_long_text(
             interaction,
             prompt,
             prefix="**Использованный промпт:**\n",
         )
-        await progress.edit(content="**Begin Studio — генерация завершена!**")
+        await progress.edit(content="**Генерация завершена!**")
 
     except BeginStudioError as exc:
-        await progress.edit(content=f"**Ошибка Begin Studio:** {str(exc)[:1200]}")
+        await progress.edit(content="**Не удалось выполнить генерацию. Проверь настройки подключения и серверные логи.**")
     except discord.HTTPException as exc:
-        await progress.edit(content=f"Discord не смог отправить результат: {str(exc)[:700]}")
+        await progress.edit(content="**Не удалось отправить видео в Discord.**")
     except Exception as exc:
         print(f"Begin Studio error: {type(exc).__name__}: {str(exc)[:900]}")
         await progress.edit(
-            content=f"**Ошибка Begin Studio:** {type(exc).__name__}: {str(exc)[:900]}"
+            content="**Произошла ошибка генерации. Подробности доступны в серверных логах.**"
         )
 
 
