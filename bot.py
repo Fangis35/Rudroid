@@ -3009,14 +3009,14 @@ async def stockimgcheck(interaction: discord.Interaction):
 # -------------------------
 @app_commands.choices(
     model=[
-        app_commands.Choice(name="Модель 1", value="dreamina-seedance-2-5"),
-        app_commands.Choice(name="Модель 2", value="dreamina-seedance-2-0"),
-        app_commands.Choice(name="Модель 3", value="dreamina-seedance-2-0-fast"),
-        app_commands.Choice(name="Модель 4", value="dreamina-seedance-2-0-mini"),
-        app_commands.Choice(name="Модель 5", value="minimax-h3"),
-        app_commands.Choice(name="Модель 6", value="seedance-1-5-pro"),
-        app_commands.Choice(name="Модель 7", value="happywan"),
-        app_commands.Choice(name="Модель 8", value="omnihuman-2-0"),
+        app_commands.Choice(name="Seedance 2.5", value="dreamina-seedance-2-5"),
+        app_commands.Choice(name="Seedance 2.0", value="dreamina-seedance-2-0"),
+        app_commands.Choice(name="Seedance 2.0 Fast", value="dreamina-seedance-2-0-fast"),
+        app_commands.Choice(name="Seedance 2.0 Mini", value="dreamina-seedance-2-0-mini"),
+        app_commands.Choice(name="MiniMax H3", value="minimax-h3"),
+        app_commands.Choice(name="Seedance 1.5 Pro", value="seedance-1-5-pro"),
+        app_commands.Choice(name="HappyWAN", value="happywan"),
+        app_commands.Choice(name="OmniHuman 2.0", value="omnihuman-2-0"),
     ],
     duration=[
         app_commands.Choice(name="5 секунд", value=5),
