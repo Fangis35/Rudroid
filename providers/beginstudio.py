@@ -1,20 +1,28 @@
 """
-Begin AI Studio (poc.beginstudio.ai) — неофициальный клиент через сессию сайта.
+Begin AI Studio (poc.beginstudio.ai) — клиент через сессию сайта.
 
-Auth: cookie begin_access_token (JWT из браузера после логина).
-Create: Next.js Server Action POST /app/video/new
+Auth:
+  begin_access_token + begin_refresh_token (cookies после логина)
+  access живёт ~15 мин, refresh — ~30 дней
+  авто-refresh: POST /api/auth/refresh + header x-csrf-token
+
+Create: POST /app/video/new  (Next.js Server Action)
 Poll:   GET /api/jobs/{id}
-Models: GET /api/public/models  (или /api/models с сессией)
+Models: GET /api/public/models | GET /api/models
 Balance: GET /api/credits/balance
+Me:     GET /api/auth/me
 
 .env:
-  BEGIN_ACCESS_TOKEN=eyJ...     # из cookie begin_access_token
-  BEGIN_CSRF_TOKEN=...          # опционально, из cookie csrf_token
-  BEGIN_NEXT_ACTION=...         # опционально, если деплой сменил Next-Action hash
+  BEGIN_ACCESS_TOKEN=eyJ...
+  BEGIN_REFRESH_TOKEN=eyJ...
+  BEGIN_CSRF_TOKEN=...          # опционально, иначе берётся с /api/csrf
+  BEGIN_NEXT_ACTION=...         # если create сломается после деплоя фронта
+  BEGIN_BASE_URL=https://poc.beginstudio.ai
 """
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import time
@@ -30,10 +38,9 @@ load_dotenv(BASE_DIR / ".env")
 
 BASE_URL = os.getenv("BEGIN_BASE_URL", "https://poc.beginstudio.ai").rstrip("/")
 
-# Зафиксирован с DevTools 2026-12-25. При новом деплое фронта hash может смениться.
-DEFAULT_NEXT_ACTION = "4071a76ac5416b9b47a38a30277f4be17d5d6c3e1"
+# Актуальный hash с DevTools (2026-12-25). Меняется при деплое фронта.
+DEFAULT_NEXT_ACTION = "4071a764ac541669b47438a30277f4be1d75d6c3e1"
 
-# display_name → model UUID (из /api/public/models)
 KNOWN_MODELS = {
     "minimax-h3": "45343fb5-bc26-4f2d-8529-748499e99f55",
     "dreamina-seedance-2-0": "42079a7a-b07d-4892-a4f7-da37212924b0",
@@ -51,30 +58,51 @@ class BeginStudioError(Exception):
 
 
 class BeginStudioProvider:
-    def __init__(self, access_token: str | None = None):
+    def __init__(
+        self,
+        access_token: str | None = None,
+        refresh_token: str | None = None,
+    ):
         self.access_token = (
             access_token
             or os.getenv("BEGIN_ACCESS_TOKEN")
             or os.getenv("BEGIN_TOKEN")
             or ""
         ).strip()
-        if not self.access_token:
-            raise BeginStudioError(
-                "Не задан BEGIN_ACCESS_TOKEN.\n"
-                "Возьми cookie begin_access_token с poc.beginstudio.ai после логина."
-            )
-
+        self.refresh_token = (
+            refresh_token
+            or os.getenv("BEGIN_REFRESH_TOKEN")
+            or ""
+        ).strip()
         self.csrf_token = (os.getenv("BEGIN_CSRF_TOKEN") or "").strip()
         self.next_action = (
             os.getenv("BEGIN_NEXT_ACTION") or DEFAULT_NEXT_ACTION
         ).strip()
         self.base_url = BASE_URL
 
+        if not self.access_token and not self.refresh_token:
+            raise BeginStudioError(
+                "Нужен BEGIN_ACCESS_TOKEN или BEGIN_REFRESH_TOKEN "
+                "(cookies с poc.beginstudio.ai после логина)."
+            )
+
+    # ── cookies / headers ──────────────────────────────────────────
+
     def _cookie_header(self) -> str:
-        parts = [f"begin_access_token={self.access_token}"]
+        parts = []
         if self.csrf_token:
             parts.append(f"csrf_token={self.csrf_token}")
+        if self.access_token:
+            parts.append(f"begin_access_token={self.access_token}")
+        if self.refresh_token:
+            parts.append(f"begin_refresh_token={self.refresh_token}")
         return "; ".join(parts)
+
+    def _ua(self) -> str:
+        return (
+            "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 "
+            "(KHTML, like Gecko) Chrome/137.0.0.0 Mobile Safari/537.36"
+        )
 
     def _headers_json(self) -> dict:
         return {
@@ -83,10 +111,7 @@ class BeginStudioProvider:
             "Cookie": self._cookie_header(),
             "Origin": self.base_url,
             "Referer": f"{self.base_url}/app/video/new",
-            "User-Agent": (
-                "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 "
-                "(KHTML, like Gecko) Chrome/137.0.0.0 Mobile Safari/537.36"
-            ),
+            "User-Agent": self._ua(),
         }
 
     def _headers_action(self) -> dict:
@@ -110,6 +135,8 @@ class BeginStudioProvider:
             follow_redirects=True,
         )
 
+    # ── helpers ────────────────────────────────────────────────────
+
     @staticmethod
     def _unwrap(payload: Any) -> dict:
         if isinstance(payload, dict):
@@ -123,6 +150,95 @@ class BeginStudioProvider:
                 return data
         raise BeginStudioError(f"Некорректный ответ API: {str(payload)[:300]}")
 
+    @staticmethod
+    def _parse_set_cookie(headers: httpx.Headers) -> dict:
+        """Достаёт begin_access_token / begin_refresh_token / csrf_token."""
+        out = {}
+        # httpx may join multiple set-cookie; also try raw
+        raw_list = []
+        try:
+            raw_list = headers.get_list("set-cookie")
+        except Exception:
+            sc = headers.get("set-cookie")
+            if sc:
+                raw_list = [sc]
+        for item in raw_list:
+            for part in item.split(","):
+                # naive: name=value before first ;
+                first = part.split(";")[0].strip()
+                if "=" not in first:
+                    continue
+                k, v = first.split("=", 1)
+                k = k.strip()
+                v = v.strip()
+                if k in ("begin_access_token", "begin_refresh_token", "csrf_token") and v:
+                    out[k] = v
+        return out
+
+    def ensure_csrf(self) -> str:
+        if self.csrf_token:
+            return self.csrf_token
+        with self._client(20) as c:
+            r = c.get("/api/csrf")
+            r.raise_for_status()
+            data = r.json()
+            token = data.get("token") or ""
+            cookies = self._parse_set_cookie(r.headers)
+            self.csrf_token = cookies.get("csrf_token") or token
+            if not self.csrf_token:
+                raise BeginStudioError("Не удалось получить CSRF token")
+            return self.csrf_token
+
+    def refresh_session(self) -> None:
+        """Обновляет access (+ refresh) через POST /api/auth/refresh."""
+        if not self.refresh_token:
+            raise BeginStudioError("Нет BEGIN_REFRESH_TOKEN для обновления сессии")
+
+        csrf = self.ensure_csrf()
+        headers = self._headers_json()
+        headers["x-csrf-token"] = csrf
+        headers["Cookie"] = self._cookie_header()
+
+        with self._client(30) as c:
+            r = c.post(
+                "/api/auth/refresh",
+                headers=headers,
+                json={"refreshToken": self.refresh_token},
+            )
+            cookies = self._parse_set_cookie(r.headers)
+            if r.status_code != 200:
+                raise BeginStudioError(
+                    f"Refresh failed HTTP {r.status_code}: {r.text[:300]}"
+                )
+            if cookies.get("begin_access_token"):
+                self.access_token = cookies["begin_access_token"]
+            if cookies.get("begin_refresh_token"):
+                self.refresh_token = cookies["begin_refresh_token"]
+            if cookies.get("csrf_token"):
+                self.csrf_token = cookies["csrf_token"]
+            if not self.access_token:
+                raise BeginStudioError("Refresh ок, но access token не пришёл в Set-Cookie")
+
+    def _request_json(
+        self,
+        method: str,
+        path: str,
+        **kwargs,
+    ) -> httpx.Response:
+        """JSON-запрос с одной попыткой auto-refresh при 401."""
+        if not self.access_token and self.refresh_token:
+            self.refresh_session()
+
+        with self._client(kwargs.pop("timeout", 60)) as c:
+            r = c.request(method, path, headers=self._headers_json(), **kwargs)
+
+        if r.status_code == 401 and self.refresh_token:
+            self.refresh_session()
+            with self._client(kwargs.get("timeout", 60) if False else 60) as c:
+                r = c.request(method, path, headers=self._headers_json(), **kwargs)
+
+        return r
+
     def resolve_model_id(self, model: str) -> str:
         m = (model or "").strip()
         if re.fullmatch(
@@ -134,34 +250,31 @@ class BeginStudioProvider:
         key = m.lower().replace("_", "-")
         if key in KNOWN_MODELS:
             return KNOWN_MODELS[key]
-        # partial match
         for name, mid in KNOWN_MODELS.items():
             if key in name or name in key:
                 return mid
         raise BeginStudioError(
-            f"Неизвестная модель: {model}. "
-            f"Доступно: {', '.join(KNOWN_MODELS.keys())}"
+            f"Неизвестная модель: {model}. Доступно: {', '.join(KNOWN_MODELS)}"
         )
 
+    # ── public API ─────────────────────────────────────────────────
+
     def me(self) -> dict:
-        with self._client(30) as c:
-            r = c.get("/api/auth/me", headers=self._headers_json())
-            if r.status_code == 401:
-                raise BeginStudioError(
-                    "Сессия недействительна (401). Обнови BEGIN_ACCESS_TOKEN."
-                )
-            r.raise_for_status()
-            return self._unwrap(r.json())
+        r = self._request_json("GET", "/api/auth/me", timeout=30)
+        if r.status_code == 401:
+            raise BeginStudioError("Сессия недействительна (401). Обнови токены.")
+        r.raise_for_status()
+        return self._unwrap(r.json())
 
     def balance(self) -> dict:
-        with self._client(30) as c:
-            r = c.get("/api/credits/balance", headers=self._headers_json())
-            if r.status_code == 401:
-                raise BeginStudioError("Сессия недействительна (401).")
-            r.raise_for_status()
-            return self._unwrap(r.json())
+        r = self._request_json("GET", "/api/credits/balance", timeout=30)
+        if r.status_code == 401:
+            raise BeginStudioError("Сессия недействительна (401).")
+        r.raise_for_status()
+        return self._unwrap(r.json())
 
     def list_models(self, capability: str = "VIDEO_GENERATION") -> list:
+        # public — без auth
         with self._client(30) as c:
             r = c.get(
                 "/api/public/models",
@@ -174,23 +287,49 @@ class BeginStudioProvider:
             return data.get("models") or data.get("items") or []
 
     def get_job(self, job_id: str) -> dict:
-        with self._client(30) as c:
-            r = c.get(f"/api/jobs/{job_id}", headers=self._headers_json())
-            if r.status_code == 401:
-                raise BeginStudioError("Сессия недействительна (401).")
-            if r.status_code == 404:
-                raise BeginStudioError(f"Джоба не найдена: {job_id}")
-            r.raise_for_status()
-            return self._unwrap(r.json())
+        r = self._request_json("GET", f"/api/jobs/{job_id}", timeout=30)
+        if r.status_code == 401:
+            raise BeginStudioError("Сессия недействительна (401).")
+        if r.status_code == 404:
+            raise BeginStudioError(f"Джоба не найдена: {job_id}")
+        r.raise_for_status()
+        return self._unwrap(r.json())
 
-    def _extract_job_id(self, text: str) -> Optional[str]:
-        # UUID в ответе server action / redirect
+    @staticmethod
+    def _extract_job_from_rsc(text: str) -> Optional[dict]:
+        """
+        Ответ server action:
+          0:{...}
+          1:{"ok":true,"data":{"id":"...","status":"QUEUED",...},"status":202}
+        """
+        for line in text.splitlines():
+            line = line.strip()
+            if not line or ":" not in line:
+                continue
+            # strip leading index like "1:"
+            idx = line.find(":")
+            if idx < 0:
+                continue
+            payload = line[idx + 1 :].strip()
+            if not payload.startswith("{"):
+                continue
+            try:
+                obj = json.loads(payload)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(obj, dict) and obj.get("ok") and isinstance(obj.get("data"), dict):
+                data = obj["data"]
+                if data.get("id"):
+                    return data
+        # fallback: any uuid after "id"
         m = re.search(
-            r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+            r'"id"\s*:\s*"([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})"',
             text,
             re.I,
         )
-        return m.group(0) if m else None
+        if m:
+            return {"id": m.group(1)}
+        return None
 
     def create_video_job(
         self,
@@ -198,18 +337,21 @@ class BeginStudioProvider:
         model: str = "dreamina-seedance-2-0-fast",
         duration: int = 5,
         resolution: str = "720p",
-        aspect_ratio: str = "adaptive",
+        aspect_ratio: str = "16:9",
         fps: int = 24,
         watermark: bool = False,
         generate_audio: bool = True,
         prompt_enhancement_mode: str = "OFF",
         quote_id: str | None = None,
         reference_assets: list | None = None,
-    ) -> str:
-        """Создаёт джобу через Server Action. Возвращает job_id."""
+    ) -> dict:
+        """Создаёт джобу. Возвращает data (id, status, ...)."""
         prompt = (prompt or "").strip()
         if not prompt:
             raise BeginStudioError("Промпт пустой.")
+
+        if not self.access_token and self.refresh_token:
+            self.refresh_session()
 
         model_id = self.resolve_model_id(model)
         payload = [
@@ -232,8 +374,6 @@ class BeginStudioProvider:
         if quote_id:
             payload[0]["quoteId"] = quote_id
 
-        import json
-
         body = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
 
         with self._client(90) as c:
@@ -243,43 +383,36 @@ class BeginStudioProvider:
                 content=body.encode("utf-8"),
             )
 
-            text = r.text or ""
-            # Иногда server action отвечает 200 + RSC payload, job id внутри
-            job_id = self._extract_job_id(text)
-
-            # Redirect / Location
-            loc = r.headers.get("x-action-redirect") or r.headers.get("Location") or ""
-            if not job_id and loc:
-                job_id = self._extract_job_id(loc)
-
-            if r.status_code in (401, 403):
-                raise BeginStudioError(
-                    f"Нет доступа к созданию ({r.status_code}). Обнови токен."
+        if r.status_code in (401, 403) and self.refresh_token:
+            self.refresh_session()
+            with self._client(90) as c:
+                r = c.post(
+                    "/app/video/new",
+                    headers=self._headers_action(),
+                    content=body.encode("utf-8"),
                 )
 
-            if not job_id:
-                # Попробуем вытащить из set-cookie / headers
-                for k, v in r.headers.items():
-                    found = self._extract_job_id(v)
-                    if found:
-                        job_id = found
-                        break
+        if r.status_code in (401, 403):
+            raise BeginStudioError(
+                f"Нет доступа к созданию ({r.status_code}). Обнови токены."
+            )
 
-            if not job_id:
-                raise BeginStudioError(
-                    f"Не удалось извлечь job_id из ответа create.\n"
-                    f"HTTP {r.status_code}\n"
-                    f"Next-Action возможно устарел — обнови BEGIN_NEXT_ACTION из DevTools.\n"
-                    f"Ответ (начало): {text[:500]}"
-                )
-
-            return job_id
+        text = r.text or ""
+        data = self._extract_job_from_rsc(text)
+        if not data or not data.get("id"):
+            raise BeginStudioError(
+                f"Не удалось извлечь job из ответа create.\n"
+                f"HTTP {r.status_code}\n"
+                f"Возможно устарел Next-Action — обнови BEGIN_NEXT_ACTION.\n"
+                f"Ответ: {text[:600]}"
+            )
+        return data
 
     def wait_for_job(
         self,
         job_id: str,
         timeout_sec: int = 900,
-        poll: float = 4.0,
+        poll: float = 5.0,
         on_status: Optional[Callable[[str, dict], None]] = None,
     ) -> dict:
         deadline = time.monotonic() + timeout_sec
@@ -299,29 +432,37 @@ class BeginStudioProvider:
 
             time.sleep(poll)
 
-        raise BeginStudioError(f"Таймаут джобы {job_id}. Последний статус: {last_status}")
+        raise BeginStudioError(
+            f"Таймаут джобы {job_id}. Последний статус: {last_status}"
+        )
 
     @staticmethod
     def extract_video_url(job: dict) -> Optional[str]:
         result = job.get("result") or {}
         if isinstance(result, dict):
-            for key in ("url", "video_url", "videoUrl", "download_url", "downloadUrl"):
+            for key in (
+                "url",
+                "video_url",
+                "videoUrl",
+                "download_url",
+                "downloadUrl",
+                "output_url",
+                "file_url",
+            ):
                 v = result.get(key)
                 if isinstance(v, str) and v.startswith("http"):
                     return v
-            # nested outputs
-            for key in ("outputs", "assets", "files", "videos"):
+            for key in ("outputs", "assets", "files", "videos", "media"):
                 items = result.get(key)
                 if isinstance(items, list):
                     for item in items:
                         if isinstance(item, str) and item.startswith("http"):
                             return item
                         if isinstance(item, dict):
-                            for k in ("url", "video_url", "videoUrl"):
+                            for k in ("url", "video_url", "videoUrl", "download_url"):
                                 v = item.get(k)
                                 if isinstance(v, str) and v.startswith("http"):
                                     return v
-        # top-level fallbacks
         for key in ("video_url", "videoUrl", "url"):
             v = job.get(key)
             if isinstance(v, str) and v.startswith("http"):
@@ -334,12 +475,12 @@ class BeginStudioProvider:
         model: str = "dreamina-seedance-2-0-fast",
         duration: int = 5,
         resolution: str = "720p",
-        aspect_ratio: str = "adaptive",
+        aspect_ratio: str = "16:9",
         wait: bool = True,
         on_status: Optional[Callable[[str, dict], None]] = None,
         **kwargs,
     ) -> dict:
-        job_id = self.create_video_job(
+        created = self.create_video_job(
             prompt=prompt,
             model=model,
             duration=duration,
@@ -347,8 +488,9 @@ class BeginStudioProvider:
             aspect_ratio=aspect_ratio,
             **kwargs,
         )
+        job_id = created["id"]
         if not wait:
-            return {"id": job_id, "status": "CREATED"}
+            return {"id": job_id, "status": created.get("status", "CREATED"), "job": created}
 
         job = self.wait_for_job(job_id, on_status=on_status)
         url = self.extract_video_url(job)
@@ -361,15 +503,11 @@ class BeginStudioProvider:
 
 
 def smoke_test() -> None:
-    """Быстрая проверка токена без генерации."""
     p = BeginStudioProvider()
     print("me:", p.me())
-    try:
-        print("balance:", p.balance())
-    except Exception as e:
-        print("balance error:", e)
+    print("balance:", p.balance())
     models = p.list_models()
-    print("models:", [m.get("display_name") for m in models[:8]])
+    print("models:", [m.get("display_name") for m in models[:10]])
 
 
 if __name__ == "__main__":
