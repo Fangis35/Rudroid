@@ -331,6 +331,63 @@ class BeginStudioProvider:
             return {"id": m.group(1)}
         return None
 
+
+    def upload_reference_asset(self, filename: str, mime_type: str, content: bytes, purpose: str) -> dict:
+        """Create an asset, upload bytes to signed OBS URL, and verify completion."""
+        import traceback
+        if not content:
+            raise BeginStudioError(f"Пустой файл: {filename}")
+        payload = [{"fileName": filename, "mimeType": mime_type, "sizeBytes": len(content), "purpose": purpose}]
+        try:
+            with self._client(60) as c:
+                r = c.post("/api/assets/new", headers=self._headers_json(), json=payload)
+            if r.status_code in (401, 403) and self.refresh_token:
+                self.refresh_session()
+                with self._client(60) as c:
+                    r = c.post("/api/assets/new", headers=self._headers_json(), json=payload)
+            if r.is_error:
+                raise BeginStudioError(f"Создание ресурса: HTTP {r.status_code}: {r.text[:1500]}")
+            data = None
+            try:
+                data = self._unwrap(r.json())
+            except Exception:
+                for line in (r.text or "").splitlines():
+                    part = line.split(":", 1)[-1].strip()
+                    if part.startswith("{"):
+                        try:
+                            obj = json.loads(part)
+                            if obj.get("ok") and isinstance(obj.get("data"), dict):
+                                data = obj["data"]
+                                break
+                        except Exception:
+                            pass
+            if data is None:
+                raise BeginStudioError(f"Не удалось разобрать ответ создания ресурса: HTTP {r.status_code}; {r.text[:1500]}")
+            asset = data.get("asset") or {}
+            asset_id, upload_url = asset.get("id"), data.get("upload_url")
+            if not asset_id or not upload_url:
+                raise BeginStudioError(f"Ответ не содержит asset.id/upload_url: {str(data)[:1500]}")
+            with httpx.Client(timeout=httpx.Timeout(180, connect=30), follow_redirects=False) as storage:
+                uploaded = storage.put(upload_url, content=content, headers=data.get("required_headers") or {"Content-Type": mime_type})
+            if uploaded.is_error:
+                raise BeginStudioError(f"PUT хранилища: HTTP {uploaded.status_code}: {uploaded.text[:1000]}")
+            check = self._request_json("GET", f"/api/assets/{asset_id}", timeout=45)
+            if check.is_error:
+                raise BeginStudioError(f"Проверка ресурса: HTTP {check.status_code}: {check.text[:1000]}")
+            checked = self._unwrap(check.json())
+            final_asset = checked.get("asset", checked)
+            if final_asset.get("finalized") is False:
+                raise BeginStudioError(f"Ресурс ещё не finalized: {str(final_asset)[:1200]}")
+            return {"asset_id": asset_id, "role": purpose,
+                    "asset_type": asset.get("asset_type") or {"reference_image":"IMAGE","reference_video":"VIDEO","reference_audio":"AUDIO"}[purpose],
+                    "mime_type": mime_type}
+        except Exception as exc:
+            safe = re.sub(r"https://[^\\s\"']+", "[SIGNED_URL_REDACTED]", str(exc))
+            print(f"[BEGIN_ASSET_UPLOAD_ERROR] file={filename!r} purpose={purpose!r} mime={mime_type!r} size={len(content)}\\n{safe}\\n{traceback.format_exc()}")
+            if isinstance(exc, BeginStudioError):
+                raise
+            raise BeginStudioError(f"Ошибка загрузки {filename}: {type(exc).__name__}: {safe}") from exc
+
     def create_video_job(
         self,
         prompt: str,
