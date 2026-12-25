@@ -3056,7 +3056,7 @@ async def beginstudio_command(
 
     await interaction.response.defer(thinking=True)
     progress = await interaction.followup.send(
-        "**Begin Studio**\\nПодготавливаю генерацию…",
+        "**Begin Studio**\nПодготавливаю генерацию…",
         wait=True,
     )
 
@@ -3082,7 +3082,7 @@ async def beginstudio_command(
             }
             future = asyncio.run_coroutine_threadsafe(
                 progress.edit(
-                    content=f"**Begin Studio — {model.name}**\\nСтатус: **{labels.get(status, status[:60])}**"
+                    content=f"**Begin Studio — {model.name}**\nСтатус: **{labels.get(status, status[:60])}**"
                 ),
                 loop,
             )
@@ -3122,7 +3122,7 @@ async def beginstudio_command(
         await send_long_text(
             interaction,
             prompt,
-            prefix="**Использованный промпт:**\\n",
+            prefix="**Использованный промпт:**\n",
         )
         await progress.edit(content="**Begin Studio — генерация завершена!**")
 
