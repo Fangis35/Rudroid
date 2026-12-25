@@ -360,7 +360,7 @@ class BeginStudioProvider:
     @staticmethod
     def _safe_asset_error(value: str) -> str:
         """Удаляет из диагностических сообщений подписанные ссылки и токены."""
-        value = re.sub(r"https?://\\S+", "[URL_REDACTED]", str(value))
+        value = re.sub(r"https?://\S+", "[URL_REDACTED]", str(value))
         value = re.sub(r"(?i)(begin_access_token|begin_refresh_token|csrf_token|authorization)\s*[:=]\s*[^;\s,]+", r"\1=[REDACTED]", value)
         return value[:1800]
 
