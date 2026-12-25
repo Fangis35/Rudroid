@@ -332,61 +332,202 @@ class BeginStudioProvider:
         return None
 
 
+    @staticmethod
+    def _parse_asset_action_response(response: httpx.Response) -> dict | None:
+        """Разбирает обычный JSON и потоковый ответ Next.js RSC."""
+        try:
+            payload = response.json()
+            if isinstance(payload, dict) and payload.get("ok") and isinstance(payload.get("data"), dict):
+                return payload["data"]
+        except Exception:
+            pass
+
+        for line in (response.text or "").splitlines():
+            line = line.strip()
+            if ":" not in line:
+                continue
+            part = line.split(":", 1)[1].strip()
+            if not part.startswith("{"):
+                continue
+            try:
+                payload = json.loads(part)
+            except Exception:
+                continue
+            if isinstance(payload, dict) and payload.get("ok") and isinstance(payload.get("data"), dict):
+                return payload["data"]
+        return None
+
+    @staticmethod
+    def _safe_asset_error(value: str) -> str:
+        """Удаляет из диагностических сообщений подписанные ссылки и токены."""
+        value = re.sub(r"https?://[^\s""']+", "[URL_REDACTED]", str(value))
+        value = re.sub(r"(?i)(begin_access_token|begin_refresh_token|csrf_token|authorization)\s*[:=]\s*[^;\s,]+", r"\1=[REDACTED]", value)
+        return value[:1800]
+
     def upload_reference_asset(self, filename: str, mime_type: str, content: bytes, purpose: str) -> dict:
-        """Create an asset, upload bytes to signed OBS URL, and verify completion."""
+        """Пробует ограниченный набор схем создания asset; PUT выполняет только после подтверждённого ответа."""
         import traceback
+        from urllib.parse import urlparse
+
         if not content:
             raise BeginStudioError(f"Пустой файл: {filename}")
-        payload = [{"fileName": filename, "mimeType": mime_type, "sizeBytes": len(content), "purpose": purpose}]
+        if purpose not in ("reference_image", "reference_video", "reference_audio"):
+            raise BeginStudioError(f"Неподдерживаемая роль референса: {purpose}")
+
+        asset_payload = {
+            "fileName": filename,
+            "mimeType": mime_type,
+            "sizeBytes": len(content),
+            "purpose": purpose,
+        }
+        attempts = []
+        last_error = None
+
         try:
-            with self._client(60) as c:
-                r = c.post("/api/assets/new", headers=self._headers_json(), json=payload)
-            if r.status_code in (401, 403) and self.refresh_token:
-                self.refresh_session()
-                with self._client(60) as c:
-                    r = c.post("/api/assets/new", headers=self._headers_json(), json=payload)
-            if r.is_error:
-                raise BeginStudioError(f"Создание ресурса: HTTP {r.status_code}: {r.text[:1500]}")
-            data = None
-            try:
-                data = self._unwrap(r.json())
-            except Exception:
-                for line in (r.text or "").splitlines():
-                    part = line.split(":", 1)[-1].strip()
-                    if part.startswith("{"):
-                        try:
-                            obj = json.loads(part)
-                            if obj.get("ok") and isinstance(obj.get("data"), dict):
-                                data = obj["data"]
-                                break
-                        except Exception:
-                            pass
-            if data is None:
-                raise BeginStudioError(f"Не удалось разобрать ответ создания ресурса: HTTP {r.status_code}; {r.text[:1500]}")
+            # OPTIONS не создаёт ресурс. Сначала узнаём, какие методы сервер явно разрешает.
+            for path in ("/api/assets/new", "/api/assets"):
+                try:
+                    with self._client(20) as client:
+                        options = client.options(path, headers=self._headers_json())
+                    allow = options.headers.get("allow", "")
+                    print(
+                        f"[BEGIN_ASSET_PROBE] method=OPTIONS path={path} "
+                        f"http={options.status_code} allow={allow or '-'}"
+                    )
+                    attempts.append((path, allow))
+                except Exception as probe_error:
+                    safe = self._safe_asset_error(str(probe_error))
+                    print(f"[BEGIN_ASSET_PROBE] method=OPTIONS path={path} error={safe}")
+                    attempts.append((path, ""))
+
+            # Перебираем только две ограниченные формы тела на известных кандидатах.
+            # Если сервер вернул 405/404, повторять тот же запрос с другим JSON бессмысленно.
+            candidates = (
+                ("/api/assets/new", "json-array", [asset_payload]),
+                ("/api/assets/new", "json-object", asset_payload),
+                ("/api/assets", "json-array", [asset_payload]),
+                ("/api/assets", "json-object", asset_payload),
+            )
+
+            response = None
+            successful_data = None
+            for path, label, body in candidates:
+                try:
+                    with self._client(45) as client:
+                        current = client.post(path, headers=self._headers_json(), json=body)
+
+                    if current.status_code in (401, 403) and self.refresh_token:
+                        self.refresh_session()
+                        with self._client(45) as client:
+                            current = client.post(path, headers=self._headers_json(), json=body)
+
+                    allow = current.headers.get("allow", "")
+                    print(
+                        f"[BEGIN_ASSET_PROBE] method=POST path={path} "
+                        f"variant={label} http={current.status_code} "
+                        f"allow={allow or '-'} content_type={current.headers.get('content-type', '-')}"
+                    )
+
+                    if 200 <= current.status_code < 300:
+                        parsed = self._parse_asset_action_response(current)
+                        if parsed is not None:
+                            response = current
+                            successful_data = parsed
+                            break
+                        last_error = f"{path} {label}: HTTP {current.status_code}, ответ не содержит data"
+                        continue
+
+                    body_preview = self._safe_asset_error(current.text or "")
+                    last_error = f"{path} {label}: HTTP {current.status_code}; Allow={allow or '-'}; body={body_preview}"
+
+                    # 404/405 означают, что маршрут/метод не подходит. 400/422
+                    # допускают проверку следующей формы тела на том же маршруте.
+                    if current.status_code in (404, 405):
+                        continue
+                    if current.status_code in (400, 422):
+                        continue
+                    if current.status_code in (401, 403):
+                        break
+                    if current.status_code >= 500:
+                        break
+                except Exception as request_error:
+                    safe = self._safe_asset_error(str(request_error))
+                    last_error = f"{path} {label}: {type(request_error).__name__}: {safe}"
+                    print(f"[BEGIN_ASSET_PROBE] method=POST path={path} variant={label} error={safe}")
+
+            if successful_data is None:
+                summary = " | ".join(
+                    f"{path} Allow={allow or '-'}" for path, allow in attempts
+                )
+                raise BeginStudioError(
+                    "Не удалось создать ресурс ни одним проверенным способом. "
+                    f"OPTIONS: {summary}. Последняя ошибка: {last_error or 'нет ответа'}. "
+                    "Для точной интеграции нужен реальный запрос создания asset из Network."
+                )
+
+            data = successful_data
             asset = data.get("asset") or {}
-            asset_id, upload_url = asset.get("id"), data.get("upload_url")
+            asset_id = asset.get("id") or data.get("asset_id")
+            upload_url = data.get("upload_url")
             if not asset_id or not upload_url:
-                raise BeginStudioError(f"Ответ не содержит asset.id/upload_url: {str(data)[:1500]}")
+                safe_data = self._safe_asset_error(json.dumps(data, ensure_ascii=False)[:1200])
+                raise BeginStudioError(
+                    f"Ответ создания ресурса не содержит asset.id/upload_url: {safe_data}"
+                )
+
+            parsed_url = urlparse(upload_url)
+            if parsed_url.scheme != "https" or not parsed_url.netloc:
+                raise BeginStudioError("Сервер вернул некорректный адрес хранилища.")
+
+            upload_headers = data.get("required_headers") or {"Content-Type": mime_type}
             with httpx.Client(timeout=httpx.Timeout(180, connect=30), follow_redirects=False) as storage:
-                uploaded = storage.put(upload_url, content=content, headers=data.get("required_headers") or {"Content-Type": mime_type})
+                uploaded = storage.put(upload_url, content=content, headers=upload_headers)
+            print(
+                f"[BEGIN_ASSET_UPLOAD] storage_host={parsed_url.hostname or '-'} "
+                f"http={uploaded.status_code} file={filename!r} size={len(content)}"
+            )
             if uploaded.is_error:
-                raise BeginStudioError(f"PUT хранилища: HTTP {uploaded.status_code}: {uploaded.text[:1000]}")
+                raise BeginStudioError(
+                    f"Загрузка в хранилище завершилась HTTP {uploaded.status_code}: "
+                    f"{self._safe_asset_error(uploaded.text or '')}"
+                )
+
             check = self._request_json("GET", f"/api/assets/{asset_id}", timeout=45)
             if check.is_error:
-                raise BeginStudioError(f"Проверка ресурса: HTTP {check.status_code}: {check.text[:1000]}")
+                raise BeginStudioError(
+                    f"Проверка ресурса: HTTP {check.status_code}: "
+                    f"{self._safe_asset_error(check.text or '')}"
+                )
             checked = self._unwrap(check.json())
             final_asset = checked.get("asset", checked)
             if final_asset.get("finalized") is False:
-                raise BeginStudioError(f"Ресурс ещё не finalized: {str(final_asset)[:1200]}")
-            return {"asset_id": asset_id, "role": purpose,
-                    "asset_type": asset.get("asset_type") or {"reference_image":"IMAGE","reference_video":"VIDEO","reference_audio":"AUDIO"}[purpose],
-                    "mime_type": mime_type}
+                raise BeginStudioError(
+                    f"Ресурс ещё не finalized: {self._safe_asset_error(str(final_asset))}"
+                )
+
+            return {
+                "asset_id": asset_id,
+                "role": purpose,
+                "asset_type": asset.get("asset_type") or {
+                    "reference_image": "IMAGE",
+                    "reference_video": "VIDEO",
+                    "reference_audio": "AUDIO",
+                }[purpose],
+                "mime_type": mime_type,
+            }
+
         except Exception as exc:
-            safe = re.sub(r"https://[^\\s\"']+", "[SIGNED_URL_REDACTED]", str(exc))
-            print(f"[BEGIN_ASSET_UPLOAD_ERROR] file={filename!r} purpose={purpose!r} mime={mime_type!r} size={len(content)}\\n{safe}\\n{traceback.format_exc()}")
+            safe = self._safe_asset_error(str(exc))
+            trace = self._safe_asset_error(traceback.format_exc())
+            print(
+                f"[BEGIN_ASSET_UPLOAD_ERROR] file={filename!r} purpose={purpose!r} "
+                f"mime={mime_type!r} size={len(content)}\n{safe}\n{trace}"
+            )
             if isinstance(exc, BeginStudioError):
                 raise
-            raise BeginStudioError(f"Ошибка загрузки {filename}: {type(exc).__name__}: {safe}") from exc
+            raise BeginStudioError(
+                f"Ошибка загрузки {filename}: {type(exc).__name__}: {safe}"
+            ) from exc
 
     def create_video_job(
         self,
