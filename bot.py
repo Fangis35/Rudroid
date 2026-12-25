@@ -25,6 +25,7 @@ from providers.ltx23 import LTX23Provider, LTX23Error
 from providers.ltx25 import LTX25Provider, LTX25Error
 from providers.minimax import MiniMaxProvider, MiniMaxError
 from providers.qwen_image import QwenImageProvider, QwenImageError
+from providers.picxstudio import PicxStudioProvider, PicxStudioError
 from providers.vivago import VivagoProvider, VivagoError
 from providers.uvera import UveraProvider, UveraError
 from providers.videogen import VideoGenProvider, VideoGenError
@@ -497,6 +498,7 @@ ltx23 = LTX23Provider()
 ltx25 = LTX25Provider()
 minimax = MiniMaxProvider()
 qwenimage = QwenImageProvider()
+picxstudio = PicxStudioProvider()
 otari = OtariProvider()
 vivago = VivagoProvider()
 uvera = UveraProvider()
@@ -1276,6 +1278,95 @@ async def qwenimage_command(
     except Exception as e:
         await interaction.followup.send(
             f"Ошибка Qwen Image 3: {str(e)[:1500]}"
+        )
+
+
+
+# -------------------------
+# PICXSTUDIO IMAGE GENERATION
+# -------------------------
+@bot.tree.command(
+    name="picximage",
+    description="Создать изображение через Gemini Flash Image",
+)
+@app_commands.describe(
+    prompt="Описание изображения",
+    size="Размер изображения",
+    aspect_ratio="Соотношение сторон",
+)
+@app_commands.choices(
+    size=[
+        app_commands.Choice(name="1K", value="1K"),
+        app_commands.Choice(name="2K", value="2K"),
+        app_commands.Choice(name="4K", value="4K"),
+    ],
+    aspect_ratio=[
+        app_commands.Choice(name="16:9", value="16:9"),
+        app_commands.Choice(name="9:16", value="9:16"),
+        app_commands.Choice(name="1:1", value="1:1"),
+        app_commands.Choice(name="4:3", value="4:3"),
+        app_commands.Choice(name="3:4", value="3:4"),
+        app_commands.Choice(name="3:2", value="3:2"),
+        app_commands.Choice(name="2:3", value="2:3"),
+        app_commands.Choice(name="21:9", value="21:9"),
+    ],
+)
+async def picximage_command(
+    interaction: discord.Interaction,
+    prompt: str,
+    size: app_commands.Choice[str] = None,
+    aspect_ratio: app_commands.Choice[str] = None,
+):
+    if not prompt.strip():
+        await interaction.response.send_message(
+            "Промпт не должен быть пустым.",
+            ephemeral=True,
+        )
+        return
+
+    await interaction.response.defer(thinking=True)
+    progress = await interaction.followup.send(
+        "**Генерация изображения**\nОтправляю запрос…",
+        wait=True,
+    )
+
+    try:
+        image_bytes = await picxstudio.generate(
+            prompt=prompt,
+            size=size.value if size else "1K",
+            aspect_ratio=aspect_ratio.value if aspect_ratio else "16:9",
+        )
+        if not image_bytes:
+            raise PicxStudioError("API вернул пустое изображение.")
+
+        image_file = discord.File(
+            io.BytesIO(image_bytes),
+            filename="picxstudio_image.png",
+        )
+        await progress.edit(content="**Изображение готово!**")
+        await interaction.followup.send(
+            content="Gemini Flash Image — изображение готово!",
+            file=image_file,
+        )
+        await send_long_text(
+            interaction,
+            prompt,
+            prefix="**Использованный промпт:**\n",
+        )
+
+    except PicxStudioError as exc:
+        print(f"[PICXSTUDIO_ERROR] {type(exc).__name__}: {exc}")
+        await progress.edit(
+            content="**Не удалось создать изображение. Подробности доступны в логах сервера.**"
+        )
+    except discord.HTTPException as exc:
+        await progress.edit(
+            content=f"**Discord не смог отправить изображение:** {str(exc)[:700]}"
+        )
+    except Exception as exc:
+        print(f"[PICXSTUDIO_UNEXPECTED] {type(exc).__name__}: {exc}")
+        await progress.edit(
+            content="**Произошла непредвиденная ошибка генерации. Подробности в логах сервера.**"
         )
 
 
