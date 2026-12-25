@@ -28,6 +28,7 @@ from providers.qwen_image import QwenImageProvider, QwenImageError
 from providers.vivago import VivagoProvider, VivagoError
 from providers.uvera import UveraProvider, UveraError
 from providers.videogen import VideoGenProvider, VideoGenError
+from providers.beginstudio import BeginStudioProvider, BeginStudioError
 
 
 # -------------------------
@@ -2993,6 +2994,148 @@ async def stockimgcheck(interaction: discord.Interaction):
             f"Ошибка проверки Stockimg: {type(e).__name__}: {str(e)[:500]}",
             ephemeral=True,
         )
+
+# -------------------------
+# BEGIN STUDIO
+# -------------------------
+@app_commands.choices(
+    model=[
+        app_commands.Choice(name="Seedance 2.5", value="dreamina-seedance-2-5"),
+        app_commands.Choice(name="Seedance 2.0", value="dreamina-seedance-2-0"),
+        app_commands.Choice(name="Seedance 2.0 Fast", value="dreamina-seedance-2-0-fast"),
+        app_commands.Choice(name="Seedance 2.0 Mini", value="dreamina-seedance-2-0-mini"),
+        app_commands.Choice(name="MiniMax H3", value="minimax-h3"),
+        app_commands.Choice(name="Seedance 1.5 Pro", value="seedance-1-5-pro"),
+        app_commands.Choice(name="HappyWAN", value="happywan"),
+        app_commands.Choice(name="OmniHuman 2.0", value="omnihuman-2-0"),
+    ],
+    duration=[
+        app_commands.Choice(name="5 секунд", value=5),
+        app_commands.Choice(name="10 секунд", value=10),
+        app_commands.Choice(name="15 секунд", value=15),
+    ],
+    resolution=[
+        app_commands.Choice(name="720p", value="720p"),
+        app_commands.Choice(name="1080p", value="1080p"),
+    ],
+    aspect_ratio=[
+        app_commands.Choice(name="16:9", value="16:9"),
+        app_commands.Choice(name="9:16", value="9:16"),
+        app_commands.Choice(name="1:1", value="1:1"),
+        app_commands.Choice(name="4:3", value="4:3"),
+        app_commands.Choice(name="3:4", value="3:4"),
+    ],
+)
+@bot.tree.command(
+    name="beginstudio",
+    description="Создать видео через Begin Studio",
+)
+@app_commands.describe(
+    prompt="Описание видео",
+    model="Модель генерации",
+    duration="Длительность видео",
+    resolution="Качество видео",
+    aspect_ratio="Соотношение сторон",
+    generate_audio="Генерировать звук",
+)
+async def beginstudio_command(
+    interaction: discord.Interaction,
+    prompt: str,
+    model: app_commands.Choice[str],
+    duration: app_commands.Choice[int],
+    resolution: app_commands.Choice[str],
+    aspect_ratio: app_commands.Choice[str],
+    generate_audio: bool = True,
+):
+    if not prompt.strip():
+        await interaction.response.send_message(
+            "Описание видео не может быть пустым.",
+            ephemeral=True,
+        )
+        return
+
+    await interaction.response.defer(thinking=True)
+    progress = await interaction.followup.send(
+        "**Begin Studio**\\nПодготавливаю генерацию…",
+        wait=True,
+    )
+
+    try:
+        provider = BeginStudioProvider()
+        loop = asyncio.get_running_loop()
+        last_status = {"value": None}
+
+        def update_status(status, job):
+            status = str(status or "processing").upper()
+            if status == last_status["value"]:
+                return
+            last_status["value"] = status
+            labels = {
+                "CREATED": "Задача создана",
+                "PENDING": "Ожидает запуска",
+                "QUEUED": "В очереди",
+                "PROCESSING": "Видео генерируется",
+                "RUNNING": "Видео генерируется",
+                "COMPLETED": "Генерация завершена, получаю файл",
+                "SUCCEEDED": "Генерация завершена, получаю файл",
+                "FAILED": "Ошибка генерации",
+            }
+            future = asyncio.run_coroutine_threadsafe(
+                progress.edit(
+                    content=f"**Begin Studio — {model.name}**\\nСтатус: **{labels.get(status, status[:60])}**"
+                ),
+                loop,
+            )
+            future.add_done_callback(
+                lambda f: f.exception() if not f.cancelled() else None
+            )
+
+        result = await asyncio.to_thread(
+            provider.generate_video,
+            prompt=prompt,
+            model=model.value,
+            duration=duration.value,
+            resolution=resolution.value,
+            aspect_ratio=aspect_ratio.value,
+            fps=24,
+            watermark=False,
+            generate_audio=generate_audio,
+            prompt_enhancement_mode="OFF",
+            on_status=update_status,
+        )
+
+        video_url = result.get("video_url")
+        if not video_url:
+            raise BeginStudioError(
+                f"Задача завершилась, но ссылка на видео отсутствует. ID: {result.get('id', 'неизвестен')}"
+            )
+
+        video_bytes = await download_video_url(video_url)
+        await progress.edit(content="**Begin Studio — видео готово! Отправляю файл…**")
+        await send_video_or_link(
+            interaction,
+            video_bytes,
+            "beginstudio_video.mp4",
+            "**Begin Studio — видео готово!**",
+            source_url=video_url,
+        )
+        await send_long_text(
+            interaction,
+            prompt,
+            prefix="**Использованный промпт:**\\n",
+        )
+        await progress.edit(content="**Begin Studio — генерация завершена!**")
+
+    except BeginStudioError as exc:
+        await progress.edit(content=f"**Ошибка Begin Studio:** {str(exc)[:1200]}")
+    except discord.HTTPException as exc:
+        await progress.edit(content=f"Discord не смог отправить результат: {str(exc)[:700]}")
+    except Exception as exc:
+        print(f"Begin Studio error: {type(exc).__name__}: {str(exc)[:900]}")
+        await progress.edit(
+            content=f"**Ошибка Begin Studio:** {type(exc).__name__}: {str(exc)[:900]}"
+        )
+
 
 # -------------------------
 # UVERA SEEDANCE 2.5 FLASH
