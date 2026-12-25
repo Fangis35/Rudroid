@@ -41,6 +41,9 @@ BASE_URL = os.getenv("BEGIN_BASE_URL", "https://poc.beginstudio.ai").rstrip("/")
 # Актуальный hash с DevTools (2026-12-25). Меняется при деплое фронта.
 DEFAULT_NEXT_ACTION = "4071a764ac541669b47438a30277f4be1d75d6c3e1"
 
+# Router state из реального запроса браузера для страницы создания видео.
+DEFAULT_ROUTER_STATE_TREE = "%5B%22%22%2C%7B%22children%22%3A%5B%22app%22%2C%7B%22children%22%3A%5B%22video%22%2C%7B%22children%22%3A%5B%22new%22%2C%7B%22children%22%3A%5B%22__PAGE__%22%2C%7B%7D%2Cnull%2Cnull%2C4096%5D%7D%2Cnull%2Cnull%2C4100%5D%7D%2Cnull%2Cnull%2C4108%5D%7D%2Cnull%2Cnull%2C4104%5D%7D%2Cnull%2Cnull%2C4124%5D"
+
 KNOWN_MODELS = {
     "minimax-h3": "45343fb5-bc26-4f2d-8529-748499e99f55",
     "dreamina-seedance-2-0": "42079a7a-b07d-4892-a4f7-da37212924b0",
@@ -121,6 +124,7 @@ class BeginStudioProvider:
                 "Accept": "text/x-component",
                 "Content-Type": "text/plain;charset=UTF-8",
                 "Next-Action": self.next_action,
+                "Next-Router-State-Tree": DEFAULT_ROUTER_STATE_TREE,
                 "Sec-Fetch-Dest": "empty",
                 "Sec-Fetch-Mode": "cors",
                 "Sec-Fetch-Site": "same-origin",
@@ -600,9 +604,9 @@ class BeginStudioProvider:
         if not data or not data.get("id"):
             raise BeginStudioError(
                 f"Не удалось извлечь job из ответа create.\n"
-                f"HTTP {r.status_code}\n"
-                f"Возможно устарел Next-Action — обнови BEGIN_NEXT_ACTION.\n"
-                f"Ответ: {text[:600]}"
+                f"HTTP {r.status_code}; Content-Type: {r.headers.get('content-type', '-')}\n"
+                f"Next-Action: {self.next_action}; Router-State-Tree: отправлен\n"
+                f"Ответ: {text[:4000]}"
             )
         return data
 
