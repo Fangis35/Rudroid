@@ -1289,33 +1289,10 @@ async def qwenimage_command(
     name="picximage",
     description="Создать изображение через Gemini Flash Image",
 )
-@app_commands.describe(
-    prompt="Описание изображения",
-    size="Размер изображения",
-    aspect_ratio="Соотношение сторон",
-)
-@app_commands.choices(
-    size=[
-        app_commands.Choice(name="1K", value="1K"),
-        app_commands.Choice(name="2K", value="2K"),
-        app_commands.Choice(name="4K", value="4K"),
-    ],
-    aspect_ratio=[
-        app_commands.Choice(name="16:9", value="16:9"),
-        app_commands.Choice(name="9:16", value="9:16"),
-        app_commands.Choice(name="1:1", value="1:1"),
-        app_commands.Choice(name="4:3", value="4:3"),
-        app_commands.Choice(name="3:4", value="3:4"),
-        app_commands.Choice(name="3:2", value="3:2"),
-        app_commands.Choice(name="2:3", value="2:3"),
-        app_commands.Choice(name="21:9", value="21:9"),
-    ],
-)
+@app_commands.describe(prompt="Описание изображения")
 async def picximage_command(
     interaction: discord.Interaction,
     prompt: str,
-    size: app_commands.Choice[str] = None,
-    aspect_ratio: app_commands.Choice[str] = None,
 ):
     if not prompt.strip():
         await interaction.response.send_message(
@@ -1331,11 +1308,7 @@ async def picximage_command(
     )
 
     try:
-        image_bytes = await picxstudio.generate(
-            prompt=prompt,
-            size=size.value if size else "1K",
-            aspect_ratio=aspect_ratio.value if aspect_ratio else "16:9",
-        )
+        image_bytes = await picxstudio.generate(prompt=prompt)
         if not image_bytes:
             raise PicxStudioError("API вернул пустое изображение.")
 
@@ -1370,7 +1343,6 @@ async def picximage_command(
         )
 
 
-# -------------------------
 # VIDEO - FAL.AI SEEDANCE
 # -------------------------
 @bot.tree.command(name="video", description="Создать видео через Seedance")
