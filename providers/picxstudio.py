@@ -8,7 +8,7 @@ class PicxStudioError(Exception):
 
 
 class PicxStudioProvider:
-    BASE_URL = "https://staging-api-vps.picxstudio.com"
+    BASE_URL = "https://api.picxstudio.com/v1"
 
     async def generate(
         self,
