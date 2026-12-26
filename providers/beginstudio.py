@@ -1,4 +1,4 @@
-"""Begin Studio provider loader with asset-upload + multi-action create patches."""
+"""Begin Studio provider loader with optional asset-upload + multi-action create patches."""
 from __future__ import annotations
 
 import base64
@@ -20,7 +20,7 @@ def _b64_file(name: str) -> str:
 def _load_source() -> str:
     if _CACHE.exists() and _CACHE.stat().st_size > 1000:
         src = _CACHE.read_text(encoding="utf-8")
-        if "class BeginStudioProvider" in src and "BEGIN_ASSET_PUT" in src:
+        if "class BeginStudioProvider" in src and "BEGIN_CREATE_OK" in src:
             return src
     print("[BEGIN] downloading base beginstudio + applying patches...")
     data = urllib.request.urlopen(_URL, timeout=60).read().decode("utf-8")
@@ -32,18 +32,26 @@ def _load_source() -> str:
 
 
 def _patch(src: str) -> str:
-    consts = base64.b64decode(_b64_file("_bs_consts.b64")).decode("utf-8")
-    upload_b64 = _b64_file("_bs_upload.b64") if (_DIR / "_bs_upload.b64").exists() else (
-        _b64_file("_bs_upload_a.b64") + _b64_file("_bs_upload_b.b64")
-    )
-    upload = base64.b64decode(upload_b64).decode("utf-8")
-    create = base64.b64decode(_b64_file("_bs_create.b64")).decode("utf-8")
+    # constants (required)
+    if (_DIR / "_bs_consts.b64").exists():
+        consts = base64.b64decode(_b64_file("_bs_consts.b64")).decode("utf-8")
+        needle = 'DEFAULT_NEXT_ACTION = "4071a764ac541669b47438a30277f4be1d75d6c3e1"'
+        if "ASSET_NEXT_ACTION" not in src and needle in src:
+            src = src.replace(needle, needle + "\n" + consts, 1)
 
-    needle = 'DEFAULT_NEXT_ACTION = "4071a764ac541669b47438a30277f4be1d75d6c3e1"'
-    if "ASSET_NEXT_ACTION" not in src:
-        if needle not in src:
-            raise ImportError("DEFAULT_NEXT_ACTION not found in base source")
-        src = src.replace(needle, needle + "\n" + consts, 1)
+    # create method (required for multi-action)
+    create = None
+    if (_DIR / "_bs_create.b64").exists():
+        create = base64.b64decode(_b64_file("_bs_create.b64")).decode("utf-8")
+
+    # upload method (optional until parts are pushed)
+    upload = None
+    if (_DIR / "_bs_upload.b64").exists():
+        upload = base64.b64decode(_b64_file("_bs_upload.b64")).decode("utf-8")
+    elif (_DIR / "_bs_upload_a.b64").exists() and (_DIR / "_bs_upload_b.b64").exists():
+        upload = base64.b64decode(
+            _b64_file("_bs_upload_a.b64") + _b64_file("_bs_upload_b.b64")
+        ).decode("utf-8")
 
     u = src.find("    def upload_reference_asset")
     c = src.find("    def create_video_job")
@@ -51,7 +59,11 @@ def _patch(src: str) -> str:
     if u < 0 or c < 0 or w < 0 or not (u < c < w):
         raise ImportError("method markers not found: u=%s c=%s w=%s" % (u, c, w))
 
-    src = src[:u] + upload + create + src[w:]
+    if upload and create:
+        src = src[:u] + upload + create + src[w:]
+    elif create:
+        src = src[:c] + create + src[w:]
+        print("[BEGIN] upload patch missing — refs still use old /api/assets path")
     return src
 
 
