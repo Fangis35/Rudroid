@@ -1,16 +1,59 @@
-"""Begin Studio provider — decode implementation from split base64 parts."""
+"""Begin Studio provider loader with asset-upload + multi-action create patches."""
 from __future__ import annotations
+
 import base64
+import urllib.request
 from pathlib import Path
 
-_dir = Path(__file__).resolve().parent
-_parts = sorted(_dir.glob("_beginstudio_b64_*.txt"))
-if not _parts:
-    raise ImportError("Missing _beginstudio_b64_*.txt next to beginstudio.py")
-_src = base64.b64decode("".join(p.read_text() for p in _parts))
-# write cache for inspect/debug
-(_dir / "_beginstudio_impl.py").write_bytes(_src)
-_code = compile(_src, str(_dir / "_beginstudio_impl.py"), "exec")
-_ns: dict = {"__name__": "providers.beginstudio", "__file__": str(_dir / "_beginstudio_impl.py")}
+_URL = (
+    "https://raw.githubusercontent.com/Fangis35/Rudroid/"
+    "48485bf2fff00269d8b84c4d1111830fd1bc74e0/providers/beginstudio.py"
+)
+_DIR = Path(__file__).resolve().parent
+_CACHE = _DIR / "_beginstudio_impl.py"
+
+
+def _b64_file(name: str) -> str:
+    return (_DIR / name).read_text(encoding="utf-8").strip()
+
+
+def _load_source() -> str:
+    if _CACHE.exists() and _CACHE.stat().st_size > 1000:
+        src = _CACHE.read_text(encoding="utf-8")
+        if "class BeginStudioProvider" in src and "BEGIN_ASSET_PUT" in src:
+            return src
+    print("[BEGIN] downloading base beginstudio + applying patches...")
+    data = urllib.request.urlopen(_URL, timeout=60).read().decode("utf-8")
+    if "class BeginStudioProvider" not in data:
+        raise ImportError("Failed to download valid beginstudio.py")
+    patched = _patch(data)
+    _CACHE.write_text(patched, encoding="utf-8")
+    return patched
+
+
+def _patch(src: str) -> str:
+    consts = base64.b64decode(_b64_file("_bs_consts.b64")).decode("utf-8")
+    upload = base64.b64decode(_b64_file("_bs_upload.b64")).decode("utf-8")
+    create = base64.b64decode(_b64_file("_bs_create.b64")).decode("utf-8")
+
+    needle = 'DEFAULT_NEXT_ACTION = "4071a764ac541669b47438a30277f4be1d75d6c3e1"'
+    if "ASSET_NEXT_ACTION" not in src:
+        if needle not in src:
+            raise ImportError("DEFAULT_NEXT_ACTION not found in base source")
+        src = src.replace(needle, needle + "\n" + consts, 1)
+
+    u = src.find("    def upload_reference_asset")
+    c = src.find("    def create_video_job")
+    w = src.find("    def wait_for_job")
+    if u < 0 or c < 0 or w < 0 or not (u < c < w):
+        raise ImportError("method markers not found: u=%s c=%s w=%s" % (u, c, w))
+
+    src = src[:u] + upload + create + src[w:]
+    return src
+
+
+_src = _load_source()
+_code = compile(_src, str(_CACHE), "exec")
+_ns: dict = {"__name__": "providers.beginstudio", "__file__": str(_CACHE)}
 exec(_code, _ns)
 globals().update({k: v for k, v in _ns.items() if not k.startswith("_")})
