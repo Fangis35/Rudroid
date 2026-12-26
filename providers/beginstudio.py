@@ -33,7 +33,10 @@ def _load_source() -> str:
 
 def _patch(src: str) -> str:
     consts = base64.b64decode(_b64_file("_bs_consts.b64")).decode("utf-8")
-    upload = base64.b64decode(_b64_file("_bs_upload.b64")).decode("utf-8")
+    upload_b64 = _b64_file("_bs_upload.b64") if (_DIR / "_bs_upload.b64").exists() else (
+        _b64_file("_bs_upload_a.b64") + _b64_file("_bs_upload_b.b64")
+    )
+    upload = base64.b64decode(upload_b64).decode("utf-8")
     create = base64.b64decode(_b64_file("_bs_create.b64")).decode("utf-8")
 
     needle = 'DEFAULT_NEXT_ACTION = "4071a764ac541669b47438a30277f4be1d75d6c3e1"'
